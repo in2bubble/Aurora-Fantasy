@@ -53,6 +53,85 @@ float fantasy_distance_to_ray(
     return length(pointPosition - closestPoint);
 }
 
+// ---------------------------------------------------------------------------
+// Motion of one specimen
+//
+// Everything that depends only on the cell and the time. The final position is
+//   body = base + flee * fleeAmount + orbit * habitatAttraction
+// where fleeAmount and habitatAttraction are per pixel.
+// ---------------------------------------------------------------------------
+
+const vec3 FF_CELL_SIZE = vec3(9.20, 4.60, 9.20);
+
+void fantasy_firefly_motion(
+    vec3 anchor,
+    vec3 randomValue,
+    vec3 cell,
+    float time,
+    vec3 rayOrigin,
+    out vec3 baseBody,
+    out vec3 fleeVector,
+    out vec3 orbitVector
+) {
+    float phase = fantasy_firefly_hash13(cell + 17.0) * 6.2831853;
+
+    // Smooth fade factor & breathing pulse
+    float pulseSpeed = mix(0.55, 1.15, randomValue.y);
+    float rawCycle = sin(time * pulseSpeed + phase);
+    float fadeFactor = smoothstep(-0.65, 0.85, rawCycle);
+
+    // Dynamic flight trajectory away as firefly fades out (never vanishes static in place)
+    vec3 flightDir = normalize(vec3(
+        cos(phase * 2.1 + randomValue.x * 3.14),
+        0.35 + 0.35 * sin(phase * 1.7),
+        sin(phase * 2.1 + randomValue.y * 3.14)
+    ));
+    float fadeDriftDistance = (1.0 - fadeFactor) * mix(1.6, 3.4, randomValue.z);
+
+    // Two incommensurate curves create an organic hovering path.
+    vec3 movement = vec3(
+        sin(time * 0.73 + phase)
+            + 0.34 * sin(time * 1.31 + phase * 1.7),
+        sin(time * 0.47 + phase * 1.3)
+            + 0.28 * cos(time * 1.09 + phase * 0.8),
+        cos(time * 0.61 + phase * 0.7)
+            + 0.31 * sin(time * 1.17 + phase * 1.9)
+    ) * vec3(0.32, 0.24, 0.32);
+
+    movement += flightDir * fadeDriftDistance;
+
+    float grassWindPhase = dot(anchor.xz, vec2(0.19, 0.13))
+        + time * (0.43 + float(WIND_FORCE) * 0.16);
+    vec2 grassWind = vec2(
+        sin(grassWindPhase), cos(grassWindPhase * 0.83))
+        * (0.065 + float(WIND_FORCE) * 0.022);
+    movement.xz += grassWind;
+    baseBody = anchor + movement;
+
+    // Unit flee displacement; the caller scales it by the flee amount.
+    vec3 fleeDirection = anchor - rayOrigin;
+    fleeDirection.y = abs(fleeDirection.y) * 0.25 + 0.35;
+    fleeDirection = normalize(
+        fleeDirection + vec3(0.0001, 0.0, 0.0001));
+    float releaseAge = fract(
+        time * (0.19 + randomValue.y * 0.08)
+        + phase * 0.15915);
+    float escapeDistance = mix(
+        0.78, 2.35, smoothstep(0.0, 0.82, releaseAge));
+    fleeVector = fleeDirection * escapeDistance
+        * (0.84 + randomValue.z * 0.48);
+    fleeVector.y += 0.30 + releaseAge * (0.78 + randomValue.y * 0.42);
+
+    // Unit orbit displacement; the caller scales it by the habitat pull.
+    float orbitPhase = time * (0.31 + randomValue.y * 0.19)
+        + phase * 1.73;
+    float orbitRadius = 0.11 + randomValue.z * 0.10;
+    orbitVector = vec3(
+        cos(orbitPhase) * orbitRadius,
+        sin(orbitPhase * 1.37 + randomValue.x * 4.0) * 0.08,
+        sin(orbitPhase) * orbitRadius);
+}
+
 vec3 render_fantasy_fireflies(
     vec3 rayOrigin,
     vec3 rayDirection,
@@ -78,7 +157,7 @@ vec3 render_fantasy_fireflies(
 
         // Denser horizontal cells provide an actual free-flying population;
         // the separate plant-perch system remains responsible for grass lights.
-        const vec3 cellSize = vec3(9.20, 4.60, 9.20);
+        const vec3 cellSize = FF_CELL_SIZE;
         float traceDistance = min(
             max(sceneDistance - 0.18, 0.0), FANTASY_FIREFLY_RANGE);
         float surfaceTraceStart = max(
@@ -102,88 +181,82 @@ vec3 render_fantasy_fireflies(
             0.34, 0.88, habitatAmount);
         float sourceRelease = clamp(releaseAmount, 0.0, 1.0);
 
+        // Loop-invariant: the swarm floor used by the height layer below.
+        float activeGroundY = mix(
+            cameraGroundY,
+            groundReferenceY,
+            surfaceAnchoring);
+        float ambientSparsity =
+            (1.0 - habitatAttraction) * 0.03;
+        float localThreshold = FANTASY_FIREFLY_THRESHOLD
+            + ambientSparsity
+            - habitatAttraction * 0.20;
+
         for (int i = 0; i < FANTASY_FIREFLY_STEPS; i++) {
             float probeDistance = traceStart
                 + (float(i) + 0.5) * traceStep;
             vec3 probePosition = rayOrigin + rayDirection * probeDistance;
             vec3 cell = floor(probePosition / cellSize);
             vec3 randomValue = fantasy_firefly_hash33(cell);
+            if (randomValue.x < localThreshold) {
+                continue;
+            }
             vec3 anchor = (cell + 0.18 + randomValue * 0.64) * cellSize;
+
+            // A body never strays more than about 8.4 blocks up or 0.4 down
+            // from its anchor, and groundLayer below is exactly zero outside
+            // -1.5..20 blocks above the floor. Anchors that cannot reach the
+            // layer contribute nothing, so skip their (long) motion and
+            // shading math.
+            float anchorHeight = anchor.y - activeGroundY;
+            if (anchorHeight < -10.0 || anchorHeight > 20.5) {
+                continue;
+            }
+
             float playerDisturbance =
                 fantasy_player_disturbance(anchor, rayOrigin);
             float fleeAmount = max(
                 playerDisturbance, sourceRelease);
-            float ambientSparsity =
-                (1.0 - habitatAttraction) * 0.03;
-            float localThreshold = FANTASY_FIREFLY_THRESHOLD
-                + ambientSparsity
-                - habitatAttraction * 0.20;
-            if (randomValue.x < localThreshold) {
+
+            // A body drifts from its anchor by at most ~4.8 blocks, plus up
+            // to 4.6 more when fleeing (every term of `movement` below is
+            // bounded), and its light is exp(-d^2 * 260) or narrower. An
+            // anchor farther from the view ray than that reach plus 1.3
+            // blocks cannot light this pixel, so its whole motion model is
+            // skipped.
+            float anchorAlongRay;
+            float anchorRayDistance = fantasy_distance_to_ray(
+                rayOrigin, rayDirection, anchor, anchorAlongRay);
+            if (anchorRayDistance > 6.1 + 4.6 * fleeAmount) {
                 continue;
             }
 
-            float phase = fantasy_firefly_hash13(cell + 17.0) * 6.2831853;
-
-            // Smooth fade factor & breathing pulse
-            float pulsePersonality = fantasy_firefly_hash13(cell + 53.71);
-            float pulseSpeed = mix(0.55, 1.15, randomValue.y);
-            float pulsePhase = time * pulseSpeed + phase;
-            float rawCycle = sin(pulsePhase);
-            float fadeFactor = smoothstep(-0.65, 0.85, rawCycle);
-
-            // Dynamic flight trajectory away as firefly fades out (never vanishes static in place)
-            vec3 flightDir = normalize(vec3(
-                cos(phase * 2.1 + randomValue.x * 3.14),
-                0.35 + 0.35 * sin(phase * 1.7),
-                sin(phase * 2.1 + randomValue.y * 3.14)
-            ));
-            float fadeDriftDistance = (1.0 - fadeFactor) * mix(1.6, 3.4, randomValue.z);
-
-            // Two incommensurate curves create an organic hovering path.
-            vec3 movement = vec3(
-                sin(time * 0.73 + phase)
-                    + 0.34 * sin(time * 1.31 + phase * 1.7),
-                sin(time * 0.47 + phase * 1.3)
-                    + 0.28 * cos(time * 1.09 + phase * 0.8),
-                cos(time * 0.61 + phase * 0.7)
-                    + 0.31 * sin(time * 1.17 + phase * 1.9)
-            ) * vec3(0.32, 0.24, 0.32);
-
-            movement += flightDir * fadeDriftDistance;
-
-            float grassWindPhase = dot(anchor.xz, vec2(0.19, 0.13))
-                + time * (0.43 + float(WIND_FORCE) * 0.16);
-            vec2 grassWind = vec2(
-                sin(grassWindPhase), cos(grassWindPhase * 0.83))
-                * (0.065 + float(WIND_FORCE) * 0.022);
-            movement.xz += grassWind;
-
-            vec3 fleeDirection = anchor - rayOrigin;
-            fleeDirection.y = abs(fleeDirection.y) * 0.25 + 0.35;
-            fleeDirection = normalize(
-                fleeDirection + vec3(0.0001, 0.0, 0.0001));
-            float releaseAge = fract(
-                time * (0.19 + randomValue.y * 0.08)
-                + phase * 0.15915);
-            float escapeDistance = mix(
-                0.78, 2.35, smoothstep(0.0, 0.82, releaseAge));
-            movement += fleeDirection * fleeAmount
-                * escapeDistance * (0.84 + randomValue.z * 0.48);
-            movement.y += fleeAmount
-                * (0.30 + releaseAge * (0.78 + randomValue.y * 0.42));
-
-            float orbitPhase = time * (0.31 + randomValue.y * 0.19)
-                + phase * 1.73;
-            movement.xz += vec2(cos(orbitPhase), sin(orbitPhase))
-                * habitatAttraction * (0.11 + randomValue.z * 0.10);
-            movement.y += sin(
-                orbitPhase * 1.37 + randomValue.x * 4.0)
-                * habitatAttraction * 0.08;
-            vec3 bodyPosition = anchor + movement;
+            vec3 baseBody;
+            vec3 fleeVector;
+            vec3 orbitVector;
+            fantasy_firefly_motion(
+                anchor, randomValue, cell, time, rayOrigin,
+                baseBody, fleeVector, orbitVector);
+            vec3 bodyPosition = baseBody
+                + fleeVector * fleeAmount
+                + orbitVector * habitatAttraction;
 
             float bodyAlong;
             float bodyDistance = fantasy_distance_to_ray(
                 rayOrigin, rayDirection, bodyPosition, bodyAlong);
+
+            // The body term is exp(-d^2 * 260) at its widest and the wings
+            // sit within 0.1 of it, so beyond 1.3 blocks (e^-440) nothing is
+            // left; skip the wing, pulse and colour work for this specimen.
+            if (bodyDistance > 1.3) {
+                continue;
+            }
+
+            float phase = fantasy_firefly_hash13(cell + 17.0) * 6.2831853;
+            float pulsePersonality = fantasy_firefly_hash13(cell + 53.71);
+            float pulseSpeed = mix(0.55, 1.15, randomValue.y);
+            float rawCycle = sin(time * pulseSpeed + phase);
+            float fadeFactor = smoothstep(-0.65, 0.85, rawCycle);
 
             float wingCycle = sin(time * (5.2 + randomValue.z * 2.4)
                 + phase * 2.0);
@@ -206,10 +279,6 @@ vec3 render_fantasy_fireflies(
             // Anchor the swarm to the locally reconstructed terrain height.
             // The layer reaches roughly a medium/large tree canopy, but its
             // density is intentionally strongest in the first few blocks.
-            float activeGroundY = mix(
-                cameraGroundY,
-                groundReferenceY,
-                surfaceAnchoring);
             float heightAboveGround = bodyPosition.y - activeGroundY;
             float groundLayer = smoothstep(-1.5, 0.2, heightAboveGround)
                 * (1.0 - smoothstep(14.0, 20.0, heightAboveGround));

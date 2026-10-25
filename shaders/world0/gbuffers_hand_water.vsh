@@ -1,4 +1,4 @@
-#version 120
+#version 330 compatibility
 /* Aurora Fantasy - gbuffers_hand_water.vsh
 Render: Translucent hand objects
 

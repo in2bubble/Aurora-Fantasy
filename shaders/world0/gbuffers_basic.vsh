@@ -1,4 +1,4 @@
-#version 120
+#version 330 compatibility
 /* Aurora Fantasy - gbuffers_basic.vsh
 Render: Basic elements - lines
 

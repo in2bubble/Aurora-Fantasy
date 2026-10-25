@@ -1,4 +1,4 @@
-#version 120
+#version 330 compatibility
 /* Aurora Fantasy - gbuffers_entities.fsh
 Render: Droped objects, mobs and things like that
 

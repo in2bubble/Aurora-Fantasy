@@ -2,17 +2,7 @@
 
 /* Color utils */
 
-#if MC_VERSION < 11604
-    #ifdef THE_END
-        #include "/lib/color_utils_end.glsl"
-    #elif defined NETHER
-        #include "/lib/color_utils_nether.glsl"
-    #else
-        #include "/lib/color_utils.glsl"
-    #endif
-#else
     uniform vec3 skyColor;
-#endif
 
 /* Uniforms */
 
@@ -20,22 +10,12 @@ uniform mat4 gbufferModelView;
 uniform mat4 gbufferModelViewInverse;
 uniform mat4 gbufferProjectionInverse;
 
-#if MC_VERSION < 11604
-    uniform float wetness;
-#endif
 
 uniform float rainStrength;
+uniform int renderStage;
 
 /* Ins / Outs */
 
-#if MC_VERSION < 11604
-    varying vec3 hi_sky_color;
-    varying vec3 mid_sky_color;
-    varying vec3 low_sky_color;
-    varying vec3 pure_hi_sky_color;
-    varying vec3 pure_mid_sky_color;
-    varying vec3 pure_low_sky_color;
-#endif
 
 varying vec4 star_data;
 varying vec3 up_vec;
@@ -48,16 +28,12 @@ varying vec4 position;
     #include "/src/taa_offset.glsl"
 #endif
 
-#if MC_VERSION < 11604
-    #include "/lib/luma.glsl"
-#endif
 #include "/lib/downscale.glsl"
 
 // MAIN FUNCTION ------------------
 
 void main() {
     texcoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
-    // Older OptiFine releases require the legacy combined transform for sky geometry.
     gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
     resize_vertex(gl_Position);
 
@@ -65,13 +41,15 @@ void main() {
         gl_Position.xy += taa_offset * gl_Position.w;
     #endif
 
-    #if !defined THE_END
+    #if !defined THE_END && !defined IS_IRIS && defined MC_RENDER_STAGE_STARS
+        // OptiFine feeds the sky dome a plain white gl_Color, which the gray
+        // vertex test below would mistake for stars. Use its render stage.
+        star_data = vec4(float(renderStage == MC_RENDER_STAGE_STARS) * gl_Color.r);
+    #elif !defined THE_END
         float color_distance = dot(gl_Color.rgb - skyColor, gl_Color.rgb - skyColor);
 
         float sky_dark_gate = 1.0;
-        #if MC_VERSION >= 11604
             sky_dark_gate = float(max(max(skyColor.r, skyColor.g), skyColor.b) < 0.18);
-        #endif
 
         star_data = vec4(
             float(gl_Color.r == gl_Color.g &&
@@ -85,9 +63,4 @@ void main() {
     position = gbufferModelViewInverse * gl_ModelViewMatrix * gl_Vertex;
     up_vec = normalize(gbufferModelView[1].xyz);
 
-    #if MC_VERSION < 11604
-        #include "/src/hi_sky.glsl"
-        #include "/src/mid_sky.glsl"
-        #include "/src/low_sky.glsl"
-    #endif
 }

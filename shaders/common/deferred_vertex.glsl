@@ -68,8 +68,6 @@ void main() {
         float oscillatorSpeed = WIND_FORCE;
         dynamicValue = oscillation(TotalWorldTime * 251.32741228718345, minVal, maxVal, oscillatorSpeed); // ~18000 ticks cycle
         #include "/lib/volumetric_clouds_vertex.glsl"
-        #if CLOUD_VOL_STYLE == 0
             umbral *= dynamicValue;
-        #endif
     #endif
 }

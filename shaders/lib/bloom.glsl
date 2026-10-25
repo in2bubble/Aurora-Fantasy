@@ -29,11 +29,7 @@ vec3 mipmap_bloom(sampler2D image, vec2 coords, float dither) {
     
     // Normalize by the samples actually taken, including reduced render
     // scales, so bloom strength is independent of resolution and profile.
-    #if COLOR_SCHEME == 11
-        blur_sample *= BLOOM_STRENGTH / (float(sample_c) * 6.0);
-    #else
         blur_sample *= BLOOM_STRENGTH / (float(sample_c) * 3.0);
-    #endif
 
     return blur_sample;
 }

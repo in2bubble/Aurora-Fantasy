@@ -44,7 +44,7 @@ uniform vec4 lightningBoltPosition;
     uniform vec3 shadowLightPosition;
 #endif
 
-#if defined IS_IRIS && defined THE_END && MC_VERSION >= 12109
+#if defined THE_END
     uniform float endFlashIntensity;
 #endif
 
@@ -146,6 +146,20 @@ void main() {
     block_type = mix(block_type, 2.4, is_ice);
     
     up_vec = normalize(gbufferModelView[1].xyz);
+
+    // Neighbouring panes of different glass (clear next to stained) both draw
+    // their faces on the shared plane, one facing the viewer and one facing
+    // away, at exactly the same depth. Which one the depth test keeps then
+    // changes with the smallest movement, which shows as flicker along the
+    // edges of the blocks (worst with Distant Horizons, whose depth buffer is
+    // coarser). A small, fixed depth offset along the view ray gives the two
+    // an order: faces turned to the viewer in front, faces turned away behind.
+    // The picture does not move: only the depth value changes.
+    if (block_type < 2.9) {
+        float face_side = dot(water_normal, fragposition) > 0.0 ? 1.0 : -1.0;
+        vec4 biased_clip = gl_ProjectionMatrix * vec4(position2.xyz * (1.0 + face_side * 0.0015), 1.0);
+        gl_Position.z = biased_clip.z / biased_clip.w * gl_Position.w;
+    }
 
     #include "/src/fog_vertex.glsl"
 

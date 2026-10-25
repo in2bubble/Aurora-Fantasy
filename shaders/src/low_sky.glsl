@@ -2,7 +2,6 @@
     vec3 low_sky_color_rgb = fogColor;
     low_sky_color = rgb_to_xyz(low_sky_color_rgb);
 #else
-    #if COLOR_SCHEME == 8
     vec3 low_sky_color_rgb = day_blend(
             HORIZON_SUNSET_COLOR * day_blend(vec3(1.0), vec3(1.0, 1.5, 1.0), vec3(1.75)),
             HORIZON_DAY_COLOR,
@@ -16,28 +15,6 @@
         );
 
         low_sky_color = rgb_to_xyz(low_sky_color_rgb);
-    #else
-    vec3 low_sky_color_rgb = day_blend(
-            HORIZON_SUNSET_COLOR,
-            HORIZON_DAY_COLOR,
-            HORIZON_NIGHT_COLOR
-        );
-
-        #if COLOR_SCHEME == 11
-            low_sky_color_rgb = mix(
-                low_sky_color_rgb,
-                HORIZON_SKY_RAIN_COLOR * luma(low_sky_color_rgb) * 3.333,
-                rainStrength
-            );
-        #else
-            low_sky_color_rgb = mix(
-                low_sky_color_rgb,
-                HORIZON_SKY_RAIN_COLOR * luma(low_sky_color_rgb),
-                rainStrength
-            );
-        #endif
-
-    #endif
 
     float rainy_night_low = rainStrength * day_blend_float(0.0, 0.0, 1.0);
     vec3 rainy_night_low_floor = vec3(0.052, 0.074, 0.108);

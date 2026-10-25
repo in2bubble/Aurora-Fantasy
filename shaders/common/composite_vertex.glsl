@@ -47,15 +47,23 @@ void main() {
     direct_light_strength = v3_luma(direct_light_color * 2);
 
     // Exposure
-    #if !defined SIMPLE_AUTOEXP
-        float mipmap_level = log2(min(viewWidth * RENDER_SCALE , viewHeight * RENDER_SCALE)) - 1.0;
+    {
+        // Scene brightness from a 6 x 5 grid of point reads. This used to be
+        // five reads of a 3 x 2 mip level, which made Iris build the whole
+        // mip chain of the full-resolution scene every frame just for this.
+        // The exposure is filtered over time below, so the grid gives the
+        // same result. The weights match the old reads: the middle third of
+        // the screen counts a third more than each side, and they add up to
+        // 5, the old sum of five reads.
+        vec3 exposure_col = vec3(0.0);
+        for (int row = 0; row < 5; row++) {
+            for (int column = 0; column < 6; column++) {
+                vec2 grid_uv = (vec2(float(column), float(row)) + 0.5) / vec2(6.0, 5.0);
+                float weight = (column == 2 || column == 3) ? 0.2 : 0.15;
+                exposure_col += textureLod(colortex1, grid_uv * RENDER_SCALE, 0.0).rgb * weight;
+            }
+        }
 
-        vec3 exposure_col = texture2DLod(colortex1, vec2(0.5 * RENDER_SCALE), mipmap_level).rgb;
-        exposure_col += texture2DLod(colortex1, vec2(0.25 * RENDER_SCALE), mipmap_level).rgb;
-        exposure_col += texture2DLod(colortex1, vec2(0.75 * RENDER_SCALE), mipmap_level).rgb;
-        exposure_col += texture2DLod(colortex1, vec2(0.25 * RENDER_SCALE, 0.75 * RENDER_SCALE), mipmap_level).rgb;
-        exposure_col += texture2DLod(colortex1, vec2(0.75 * RENDER_SCALE, 0.25 * RENDER_SCALE), mipmap_level).rgb;
-        
         exposure = clamp(luma(exposure_col), 0.0005, 100.0);
 
         float prev_exposure = texture2D(gaux3, vec2(0.5)).r;
@@ -76,8 +84,6 @@ void main() {
             exposure *= mix(1.0, SUN_EYE_ADAPTATION, directSunGaze);
         #endif
         exposure = mix(exposure, prev_exposure, exp(-frameTime * 1.5));
-    #else
-        exposure = 1.0;
-    #endif
+    }
 
 }

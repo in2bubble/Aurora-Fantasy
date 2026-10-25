@@ -16,41 +16,23 @@
     ) * FOG_ADJUST;
 
     #ifdef DISTANT_HORIZONS
-        #if COLOR_SCHEME == 12
-        fog_adj = pow(
-            clamp(gl_FogFragCoord / dhRenderDistance, 0.0, 1.0) * fog_intensity_coeff,
-            mix(fog_density_coeff * 0.1, 0.8, rainStrength)
-        );
-        #else
         fog_adj = pow(
             clamp(gl_FogFragCoord / dhRenderDistance, 0.0, 1.0) * fog_intensity_coeff,
             clamp(mix(fog_density_coeff2 * biome_fog * 0.3, fog_density_coeff2 * 0.2 * biome_fog, rainStrength), 0.6, 100.0)
         );
-        #endif
     #else
-        #if COLOR_SCHEME == 12
-        fog_adj = pow(
-            clamp(gl_FogFragCoord / far, 0.0, 1.0) * fog_intensity_coeff,
-            mix(fog_density_coeff * 0.1, 0.8, rainStrength)
-        );
-        #else
         fog_adj = pow(
             clamp(gl_FogFragCoord / far, 0.0, 1.0) * fog_intensity_coeff,
             mix(fog_density_coeff * biome_fog, fog_density_coeff * biome_fog * 0.2, rainStrength)
         );
-        #endif
     #endif
 
 #else
     #if defined NETHER
-        #if NETHER_FOG_DISTANCE == 1
-            float sight = NETHER_SIGHT;
+        #if defined DISTANT_HORIZONS
+            float sight = dhRenderDistance;
         #else
-            #if defined DISTANT_HORIZONS
-                float sight = dhRenderDistance;
-            #else
-                float sight = clamp(NETHER_SIGHT * (FOG_ADJUST * 0.5), 0.0, far * 1.5);
-            #endif
+            float sight = clamp(NETHER_SIGHT * (FOG_ADJUST * 0.5), 0.0, far * 1.5);
         #endif
     #else
         #if defined DISTANT_HORIZONS

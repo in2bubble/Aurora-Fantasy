@@ -3,7 +3,7 @@
  / /___/ /  / / / _/
 /____/___/ /_/ /___/
 
-Aurora Fantasy 5.5.2 - get_sky.glsl
+Aurora Fantasy 5.6 - get_sky.glsl
 Sky render. - Renderização do céu. 
 */
 
@@ -17,7 +17,7 @@ vec3 sky_color;
 
 dither = (dither - .5) * 0.03125;
 
-#if ((COLOR_SCHEME == 8 && SIMPLE_SKY == 0) || COLOR_SCHEME == 12) && !defined UNKNOWN_DIM // LITE Realistic Plus            
+#if !defined UNKNOWN_DIM
     vec4 fragpos = gbufferProjectionInverse * (vec4(gl_FragCoord.xy * vec2(pixel_size_x, pixel_size_y) / RENDER_SCALE, gl_FragCoord.z, 1.0) * 2.0 - 1.0);
     vec3 nfragpos = normalize(fragpos.xyz);
     float n_u = clamp(dot(nfragpos, up_vec) + 0.1 + dither, 0.0, 1.0);
@@ -77,30 +77,7 @@ dither = (dither - .5) * 0.03125;
         sky_color += scatter * scatter_strength;
     }
     #endif
-#elif COLOR_SCHEME == 11 // Vanilla
-    vec4 fragpos =
-        gbufferProjectionInverse *
-        (vec4(gl_FragCoord.xy * vec2(pixel_size_x, pixel_size_y) / RENDER_SCALE, gl_FragCoord.z, 1.0) * 2.0 - 1.0);
-    vec3 nfragpos = normalize(fragpos.xyz);
-    float n_u = clamp(dot(nfragpos, up_vec) - 0.1 + dither, 0.0, 1.0);
-    
-    float raw_blend = pow(n_u, 0.22); // Sky height
-    float blend_initial = mix(0.0, 1.0, raw_blend);
-
-    float transition1_start = 0.0; // Horizon start
-    float transition_mid_point = 0.65; // Mid sky max
-    float transition2_end = 1.0; // Mid sky end
-
-    // - COLOR INTERPOLATIONS - //
-    
-    #include "/src/current_sky_color.glsl"
-    current_low_sky_color = xyz_to_rgb(current_low_sky_color);
-    current_hi_sky_color = xyz_to_rgb(current_hi_sky_color);
-
-    float t2 = smoothstep(transition1_start, transition_mid_point, blend_initial - 0.2 - (final_sun_factor * day_blend_float(0.05, 0.05, 0.05)));
-
-    sky_color = mix(current_low_sky_color, current_hi_sky_color, t2);
-#else // Using legacy color interpolation.
+#else
     vec4 fragpos =
         gbufferProjectionInverse *
         (vec4(gl_FragCoord.xy * vec2(pixel_size_x, pixel_size_y) / RENDER_SCALE, gl_FragCoord.z, 1.0) * 2.0 - 1.0);

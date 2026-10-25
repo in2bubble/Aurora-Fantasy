@@ -1,4 +1,4 @@
-#version 120
+#version 330 compatibility
 /* Aurora Fantasy - gbuffers_damagedblock.vsh
 Render: Damaged block effect
 

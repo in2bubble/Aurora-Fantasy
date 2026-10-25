@@ -1,6 +1,3 @@
-    // Keep OptiFine's legacy combined transform. It is also accepted by
-    // current renderers, and avoids corrupt terrain coordinates on OptiFine
-    // releases used by Minecraft 1.19 and older.
     gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
 
 #ifdef FOLIAGE_V
@@ -81,9 +78,5 @@
     vec4 homopos = gbufferProjectionInverse * vec4(gl_Position.xyz / gl_Position.w, 1.0);
     vec3 viewPos = homopos.xyz / homopos.w;
 
-    #if defined GBUFFER_CLOUDS
-        gl_FogFragCoord = length(viewPos.xz);
-    #else
         gl_FogFragCoord = length(viewPos.xyz);
-    #endif
 #endif

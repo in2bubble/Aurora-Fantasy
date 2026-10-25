@@ -1,4 +1,4 @@
-#version 120
+#version 330 compatibility
 /* Aurora Fantasy - composite2.fsh
 Render: Antialiasing
 

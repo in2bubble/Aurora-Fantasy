@@ -3,7 +3,7 @@
  / /___/ /  / / / _/  
 /____/___/ /_/ /___/  
                       
-Aurora Fantasy 5.5.2 - current_sky_color.glsl #include "/src/current_sky_color.glsl"
+Aurora Fantasy 5.6 - current_sky_color.glsl #include "/src/current_sky_color.glsl"
 Sky color calculation. - Cálculo da cor do céu. */
 
 bool check = (lightningBoltPosition.w > 0.001);
@@ -14,16 +14,6 @@ float sun_influence = dot(nfragpos, normalize(sunPosition));
 float final_sun_factor = pow(smoothstep(-1.0, 1.0, sun_influence), day_blend_float_lgcy(1.0, 1.0, 2.0));
 float final_sun_factor2 = pow(smoothstep(-1.0, 1.0, sun_influence), day_blend_float(1.5, 0.0, 10.0));
 
-#if COLOR_SCHEME == 11 // Aurora Vanilla
-    float final_sun_factor3 = pow(smoothstep(-1.0, 1.0, sun_influence), day_blend_float(1.0, 0.0, 1.75));
-    vec3 current_low_sky_color = mix(
-        (mid_sky_color * day_blend_float(1.0, 1.0, 0.75)), 
-        low_sky_color, 
-        final_sun_factor3
-    );
-    vec3 current_mid_sky_color = mid_sky_color;
-    vec3 current_hi_sky_color = hi_sky_color;
-#elif COLOR_SCHEME == 8 || COLOR_SCHEME == 12 // LITE Realistic & Cursed
     vec3 current_low_sky_color = mix(
         (pure_mid_sky_color * day_blend_float_lgcy(4.5, 1.0, 2.0)) * 0.66 + low_sky_color * day_blend_float(0.05, 0.5, 0.05), 
         low_sky_color * day_blend_float_lgcy(2.0, 1.5, 1.25), 
@@ -41,8 +31,3 @@ float final_sun_factor2 = pow(smoothstep(-1.0, 1.0, sun_influence), day_blend_fl
         hi_sky_color + (hi_sky_color * lightning), 
         final_sun_factor
     );
-#else // Others
-    vec3 current_low_sky_color = low_sky_color;
-    vec3 current_mid_sky_color = low_sky_color;
-    vec3 current_hi_sky_color = hi_sky_color;
-#endif

@@ -10,7 +10,23 @@ Fast volumetric clouds - MakeUp & Aurora Fantasy implementation
     #define CLOUD_X_OFFSET 800.0
 #endif
 
-vec3 get_cloud(vec3 view_vector, vec3 block_color, float bright, float dither, vec3 base_pos, int samples, float umbral, vec3 cloud_color_orig, vec3 dark_cloud_color_orig, float dynamicValue) {
+// Marches both cloud layers. Returns the premultiplied cloud colour in .rgb and
+// the sky transmittance in .a, so the caller composites with sky * a + rgb.
+// block_color is only the underlying-sky reference used to tint the clouds.
+vec4 get_cloud_layers(vec3 view_vector, vec3 block_color, float bright, float dither, vec3 base_pos, int samples, float umbral, vec3 cloud_color_orig, vec3 dark_cloud_color_orig, float dynamicValue) {
+    // The cloud pass accumulates frames (temporal), so each frame can march
+    // with fewer samples; the thin high layer needs the fewest.
+    // Extreme marches the full sample count every frame.
+    #if defined CLOUD_PASS && PROFILE_QUALITY == 1
+        const float cloud_budget_scale = 0.75;
+        const float cirrus_budget_scale = 0.5;
+    #else
+        const float cloud_budget_scale = 1.0;
+        const float cirrus_budget_scale = 1.0;
+    #endif
+    vec3 cloud_acc = vec3(0.0);
+    float cloud_transmittance = 1.0;
+
     // More raymarch samples must improve shape fidelity, not increase apparent
     // density. Balanced gently reconstructs missed medium volumes; Extreme uses
     // the accurately sampled optical depth with a calmer artistic opacity.
@@ -60,16 +76,11 @@ vec3 get_cloud(vec3 view_vector, vec3 block_color, float bright, float dither, v
         float current_value2;
     #endif
 
-    #if VOL_LIGHT == 0
-        block_color.rgb *=
-            clamp(bright + ((dither - .5) * .1), 0.0, 1.0) * .3 + 1.0;
-    #endif
-
-    #if defined DISTANT_HORIZONS && defined DEFERRED_SHADER
+    #if defined DISTANT_HORIZONS && defined DEFERRED_SHADER && !defined CLOUD_PASS
         float d_dh = texture2D(dhDepthTex0, vec2(gl_FragCoord.x / viewWidth, gl_FragCoord.y / viewHeight)).r;
         float linear_d_dh = ld_dh(d_dh);
         if (linear_d_dh < 0.9999) {
-            return block_color;
+            return vec4(vec3(0.0), 1.0);
         }
     #endif
 
@@ -88,11 +99,19 @@ vec3 get_cloud(vec3 view_vector, vec3 block_color, float bright, float dither, v
 
         opacity_dist = dist_aux_coeff * 2.0 * view_y_inv;
 
-        #if CLOUD_VOL_STYLE == 0
-            int total_cloud_samples = samples;
+        // Looking steeply up crosses the cloud slab over a short path, so it
+        // needs fewer samples than a grazing ray near the horizon. Distant
+        // clouds near the horizon get extra samples: their long rays are what
+        // shows as pixel noise otherwise, and few screen pixels are affected.
+        // Callers on a reduced budget (water reflections) keep the base count.
+        float elevation_lod_max = (samples >= CLOUD_STEPS_AVG) ? 1.5 : 1.0;
+        // Extreme keeps the full count overhead instead of thinning it.
+        #if PROFILE_QUALITY == 1
+            float elevation_lod = mix(elevation_lod_max, 0.6, smoothstep(0.05, 0.7, view_vector.y));
         #else
-            int total_cloud_samples = samples + 7;
+            float elevation_lod = mix(elevation_lod_max, 1.0, smoothstep(0.05, 0.7, view_vector.y));
         #endif
+            int total_cloud_samples = max(int(float(samples) * elevation_lod * cloud_budget_scale + 0.5), 4);
         increment = (intersection_pos_sup - intersection_pos)
             / float(total_cloud_samples);
         increment_dist = length(increment);
@@ -109,7 +128,7 @@ vec3 get_cloud(vec3 view_vector, vec3 block_color, float bright, float dither, v
                 ).r;
 
 
-            #if V_CLOUDS == 2 && CLOUD_VOL_STYLE == 0
+            #if V_CLOUDS == 2
                 current_value +=
                     texture2D(
                         gaux2,
@@ -121,15 +140,10 @@ vec3 get_cloud(vec3 view_vector, vec3 block_color, float bright, float dither, v
             #endif
             
             // Ajuste por umbral
-            #if CLOUD_VOL_STYLE == 0
                 current_value = (current_value - umbral) / (0.1 + dynamicValue - umbral);
                 // A negative height has no physical cloud volume. Keeping the
                 // raymarch bounds ordered also prevents fragmented silhouettes.
                 float plateau = clamp(current_value, 0.0, 1.0);
-            #else
-                current_value = (current_value - umbral) / (1.0 - umbral);
-                float plateau = pow(clamp(current_value, 0.0, 1.0), 0.1); 
-            #endif
 
             surface_inf = CLOUD_PLANE_CENTER - (plateau * dif_inf); 
             surface_sup = CLOUD_PLANE_CENTER + (plateau * dif_sup);
@@ -192,21 +206,11 @@ vec3 get_cloud(vec3 view_vector, vec3 block_color, float bright, float dither, v
         );
 
         // Sun halo.
-        #if CLOUD_VOL_STYLE == 0
             cloud_color_1 =
                 mix(cloud_color_1, cloud_color_1 + light_color * day_blend_float(3.0, 3.0, 0.0), (1.0 - pow(cloud_value, 0.2)) * bright * bright * bright * bright * (1.0 - rainStrength));
-        #else
-            cloud_color_1 =
-                mix(cloud_color_1, cloud_color_1 + light_color * day_blend_float(2.0, 1.5, 10.0), (1.0 - cloud_value) * bright * bright * sqrt(bright) * (1.0 - rainStrength));
-        #endif
 
-        #if CLOUD_VOL_STYLE == 0
             cloud_color_1 =
                 mix(cloud_color_1, cloud_color_1 + light_color * day_blend_float(0.0, 0.0, 0.25), (pow(cloud_value, 1.0)) * bright * bright * bright * (1.0 - rainStrength));
-        #else
-            cloud_color_1 =
-                mix(cloud_color_1, cloud_color_1 + light_color * day_blend_float(0.1, 0.1, 0.25), (pow(cloud_value, 1.0)) * bright * bright * bright * (1.0 - rainStrength));
-        #endif
 
         #ifdef SUN_CLOUD_SCATTER
             // Forward scattering is strongest when the viewing ray is close to
@@ -237,11 +241,10 @@ vec3 get_cloud(vec3 view_vector, vec3 block_color, float bright, float dither, v
             cloud_color_1 += sunCloudTint * forwardScatter * 0.92;
         #endif
 
-        #if CLOUD_VOL_STYLE == 0
             float twilight_alpha = day_blend_float(0.88, 1.0, 0.42);
             // Keep the refined daylight treatment, but restore the old sparse
             // night presentation so clouds never compete with the aurora.
-            float nightCloudPresence = day_blend_float(1.0, 1.0, 0.12);
+            float nightCloudPresence = day_blend_float(1.0, 1.0, 0.0);
             vec3 underlyingSky = max(block_color, vec3(0.0));
             float underlyingSkyLuma = max(luma(underlyingSky), 0.001);
             vec3 perceptualSky = sqrt(underlyingSky);
@@ -296,18 +299,8 @@ vec3 get_cloud(vec3 view_vector, vec3 block_color, float bright, float dither, v
                 mainCloudOpacity *= 1.0 - solarDiscTransmission * 0.70;
             #endif
 
-            block_color = mix(
-                block_color,
-                cloud_color_1,
-                mainCloudOpacity
-            );
-        #else
-                block_color = mix(
-                block_color,
-                cloud_color_1,
-                cloud_value * clamp((view_vector.y - 0.06) * 5.0, 0.0, 1.0)
-            );
-        #endif
+            cloud_acc = mix(cloud_acc, cloud_color_1, mainCloudOpacity);
+            cloud_transmittance *= 1.0 - mainCloudOpacity;
 
     #ifdef CIRRUS
         if (CLOUD_DENSITY >= 1.0) {
@@ -316,7 +309,6 @@ vec3 get_cloud(vec3 view_vector, vec3 block_color, float bright, float dither, v
             umbral /= CLOUD_DENSITY * 3.0;
         }
         
-        #if CLOUD_VOL_STYLE == 0
             // 2nd layer CIRRUS clouds
             plane_distance = (CLOUD_PLANE_2 - base_pos.y) * view_y_inv;
             intersection_pos_2 = (view_vector * plane_distance) + base_pos;
@@ -331,25 +323,25 @@ vec3 get_cloud(vec3 view_vector, vec3 block_color, float bright, float dither, v
 
             opacity_dist_2 = dist_aux_coeff * 2.0 * view_y_inv;
 
+            // Callers with a reduced sample budget (water reflections) get a
+            // proportionally cheaper cirrus layer too.
+            float cirrus_budget = clamp(float(samples) / float(CLOUD_STEPS_AVG), 0.25, 1.0);
+            int cirrus_samples = max(int(float(CIRRUS_STEPS_AVG) * elevation_lod * cirrus_budget * cirrus_budget_scale + 0.5), 3);
             increment_2 = (intersection_pos_sup_2 - intersection_pos_2)
-                / float(CIRRUS_STEPS_AVG);
+                / float(cirrus_samples);
             increment_dist_2 = length(increment_2);
 
             cloud_value_2 = 0.0;
             intersection_pos_2 += (increment_2 * dither);
 
-            for (int i = 0; i < CIRRUS_STEPS_AVG; i++) {
-                #if CLOUD_VOL_STYLE == 0
+            for (int i = 0; i < cirrus_samples; i++) {
                     current_value2 =
                         texture2D(
                             gaux2,
                             ((intersection_pos_2.xz + vec2(CLOUD_X_OFFSET, 0.0)) * 0.0002777777777777778) + (frameTimeCounter * (WIND_FORCE * 0.55 + 0.5) * CLOUD_HI_FACTOR)
                         ).r;
-                #else
-                    current_value2 = 0.0;
-                #endif
 
-                #if V_CLOUDS == 2 && CLOUD_VOL_STYLE == 0
+                #if V_CLOUDS == 2
                     current_value2 +=
                         texture2D(
                             gaux2,
@@ -359,7 +351,6 @@ vec3 get_cloud(vec3 view_vector, vec3 block_color, float bright, float dither, v
                     current_value2 = smoothstep(0.05, 0.95, current_value2);
                 #endif
 
-                #if CLOUD_VOL_STYLE == 0
                     // Build a thin positive-height cirrus field from the bright
                     // part of the same noise. The old expression was negative
                     // for nearly every clear-weather sample, reversing the
@@ -371,9 +362,6 @@ vec3 get_cloud(vec3 view_vector, vec3 block_color, float bright, float dither, v
                         0.0,
                         1.0);
                     current_value2 = pow(cirrusPlateau, 1.25) * 0.34;
-                #else
-                    current_value2 = (current_value2 - umbral) / (1.0 - umbral);
-                #endif
 
                 surface_inf = CLOUD_PLANE_CENTER_2 - (current_value2 * dif_inf_2);
                 surface_sup = CLOUD_PLANE_CENTER_2 + (current_value2 * dif_sup_2);
@@ -439,14 +427,100 @@ vec3 get_cloud(vec3 view_vector, vec3 block_color, float bright, float dither, v
                 * twilight_alpha_2
                 * nightCirrusPresence
                 * cirrusProfileOpacity;
-            block_color = mix(
-                block_color,
-                cloud_color_2,
-                second_layer_opacity
-            );
-        #endif
+            cloud_acc = mix(cloud_acc, cloud_color_2, second_layer_opacity);
+            cloud_transmittance *= 1.0 - second_layer_opacity;
     #endif
     }
 
-    return block_color;
+    return vec4(cloud_acc, cloud_transmittance);
+}
+
+vec3 get_cloud(vec3 view_vector, vec3 block_color, float bright, float dither, vec3 base_pos, int samples, float umbral, vec3 cloud_color_orig, vec3 dark_cloud_color_orig, float dynamicValue) {
+    #if VOL_LIGHT == 0
+        block_color.rgb *=
+            clamp(bright + ((dither - .5) * .1), 0.0, 1.0) * .3 + 1.0;
+    #endif
+
+    vec4 cloud = get_cloud_layers(view_vector, block_color, bright, dither, base_pos, samples, umbral, cloud_color_orig, dark_cloud_color_orig, dynamicValue);
+    return block_color * cloud.a + cloud.rgb;
+}
+
+// Cloud layer as seen in a water reflection. A reflection is rippled and
+// blurred by the waves, so instead of marching through the slab it reads the
+// cloud noise once on the layer's centre plane and derives the same coverage
+// analytically: the march accumulates plateau * slab thickness along the ray,
+// divided by 2 * dist_aux_coeff, which for a vertical slab simplifies to the
+// closed form below. Sun-facing terms are omitted (the reflection is lit with
+// bright = 0) and the thin high layer is left out.
+vec3 get_cloud_flat(vec3 view_vector, vec3 block_color, vec3 base_pos, float umbral, vec3 cloud_color_orig, vec3 dark_cloud_color_orig, float dynamicValue) {
+    if (view_vector.y <= 0.0) {
+        return block_color;
+    }
+
+    #if PROFILE_QUALITY == 1
+        const float flatCloudOpticalPower = 0.82;
+        const float flatCloudProfileOpacity = 1.00;
+    #else
+        const float flatCloudOpticalPower = 1.04;
+        const float flatCloudProfileOpacity = 0.86;
+    #endif
+
+    float plane_distance = (CLOUD_PLANE_CENTER - base_pos.y) / view_vector.y;
+    vec3 center_pos = view_vector * plane_distance + base_pos;
+
+    float cloud_noise = texture2D(
+        gaux2,
+        (center_pos.xz * 0.0002777777777777778) + (frameTimeCounter * (WIND_FORCE * 0.55 + 0.5) * CLOUD_HI_FACTOR)
+    ).r;
+
+    #if V_CLOUDS == 2
+        cloud_noise += texture2D(
+            gaux2,
+            (center_pos.zx * 0.0002777777777777778) + (frameTimeCounter * (WIND_FORCE * 0.55 + 0.5) * CLOUD_LOW_FACTOR)
+        ).r;
+        cloud_noise *= 0.5;
+        cloud_noise = smoothstep(0.05, 0.95, cloud_noise);
+    #endif
+
+        float plateau = clamp((cloud_noise - umbral) / (0.1 + dynamicValue - umbral), 0.0, 1.0);
+
+    // slab thickness at this point / (2 * dist_aux_coeff) reduces to
+    // plateau * (CLOUD_PLANE_SUP - CLOUD_PLANE) / CLOUD_DENSITY divided by
+    // ((CLOUD_PLANE_SUP - CLOUD_PLANE) * 0.15 / CLOUD_DENSITY) = plateau / 0.15.
+        // Clouds are not drawn at night, so skip the reflection's cloud shading too.
+        if (day_blend_float(1.0, 1.0, 0.0) < 0.004) {
+            return block_color;
+        }
+
+    float cloud_value = pow(clamp(plateau / 0.15, 0.0, 1.0), flatCloudOpticalPower);
+    float density = clamp(plateau / CLOUD_DENSITY, 0.0001, 1.0);
+
+    vec3 cloud_color_1 = mix(cloud_color_orig, dark_cloud_color_orig, pow(density, 0.4));
+
+        float twilight_alpha = day_blend_float(0.88, 1.0, 0.42);
+        float nightCloudPresence = day_blend_float(1.0, 1.0, 0.0);
+        vec3 underlyingSky = max(block_color, vec3(0.0));
+        float underlyingSkyLuma = max(luma(underlyingSky), 0.001);
+        vec3 perceptualSky = sqrt(underlyingSky);
+        float perceptualSkyLuma = max(luma(perceptualSky), 0.001);
+        vec3 localSkyHue = clamp(perceptualSky / perceptualSkyLuma, vec3(0.42), vec3(1.72));
+        float cloudEdge = 1.0 - smoothstep(0.12, 0.78, density);
+
+        float cloudSurfaceLuma = max(luma(cloud_color_1), 0.001);
+        float skyHueCoupling = day_blend_float(0.34, 0.26, 0.0) * mix(0.72, 1.0, cloudEdge);
+        cloud_color_1 = mix(cloud_color_1, localSkyHue * cloudSurfaceLuma, skyHueCoupling);
+
+        cloudSurfaceLuma = max(luma(cloud_color_1), 0.001);
+        float skyIrradianceFloor = underlyingSkyLuma
+            * day_blend_float(0.15, 0.12, 0.0)
+            * mix(0.68, 1.0, cloudEdge);
+        cloud_color_1 *= max(cloudSurfaceLuma, skyIrradianceFloor) / cloudSurfaceLuma;
+
+        float cloud_opacity = cloud_value * twilight_alpha
+            * clamp((view_vector.y - 0.025) * mix(50.0, 6.0, rainStrength), 0.0, 1.0)
+            * (1.0 - arid * rainStrength)
+            * nightCloudPresence
+            * flatCloudProfileOpacity;
+
+    return mix(block_color, cloud_color_1, cloud_opacity);
 }

@@ -1,4 +1,4 @@
-#version 120
+#version 330 compatibility
 /* Aurora Fantasy - composite1.fsh
 Render: Bloom, DoF and Motion blur
 

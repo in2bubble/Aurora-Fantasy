@@ -18,7 +18,7 @@ varying float is_water;
 varying float is_stained_glass;
 varying vec4 shadow_tint;
 
-#include "/lib/caustics.glsl"
+#include "/lib/water_waves.glsl"
 #include "/lib/luma.glsl"
 
 #define FRAGMENT
@@ -42,20 +42,12 @@ void main() {
 
     #ifdef CAUSTICS
         if (is_water > 0.98) {
-            #if WATER_TEXTURE == 0
-                vec3 wave_normal = normal_waves(worldPos + cameraPosition.xyz);
+                vec3 wave_world = worldPos + cameraPosition.xyz;
+                vec3 wave_normal = water_caustic_normal(wave_world, rainStrength);
                 vec3 amplified_normal = wave_normal * 4.0 * CAUSTICS_INTENSITY;
                 block_color.rgb = clamp(v3_luma(amplified_normal), vec3(0.0), vec3(1.0)); 
 
                 block_color.a = texture2D(gtexture, texcoord).a * 0.05 * clamp(amplified_normal.z, 0.0, 1.0) * (CAUSTICS_INTENSITY * 0.5 + 0.5);
-            #else
-                block_color = texture2D(gtexture, texcoord);
-                block_color.rgb *= pow(block_color.rgb, vec3(3.0));
-                if (block_color.r < 0.325) {
-                    block_color.a *= 0.6;
-                }
-                block_color.a *= 0.66;
-            #endif
             
         } else {
             block_color = texture2D(gtexture, texcoord);

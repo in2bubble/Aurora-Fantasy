@@ -3,7 +3,7 @@
  / /___/ /  / / / _/
 /____/___/ /_/ /___/
 
-Aurora Fantasy 5.5.2 - stars.glsl
+Aurora Fantasy 5.6 - stars.glsl
 Stars render fixed in world space. - Renderização de estrelas fixas no espaço do mundo. 
 */
 
@@ -41,8 +41,14 @@ vec3 stars(vec3 viewDir) {
     #if (STAR_SLIDER >= 1 && !defined THE_END && !defined NETHER) || (defined END_STARS && defined THE_END)
         
         vec3 dir = normalize(viewDir);
-        
+
     #ifndef THE_END
+        // The masking at the end multiplies the stars by these two factors;
+        // by day (or in heavy rain) it is zero, so skip the layers entirely.
+        if (day_blend_float_lgcy(0.1, 0.0, 0.9) * (1.0 - rainStrength) < 0.001) {
+            return vec3(0.0);
+        }
+
         if (sunPathRotation != 0.0) {
             float path_rotation_rad = sunPathRotation * 0.0174532925;
             float tilt_c = cos(path_rotation_rad);
@@ -80,7 +86,7 @@ vec3 stars(vec3 viewDir) {
             float rainMask = 1.0 - rainStrength;
             float globalBrightness = max(STARS_BRIGHTNESS, 0.5) * 3.0; 
             starColor *= day_blend_float_lgcy(0.1, 0.0, 0.9) * globalBrightness * rainMask;
-        #else 
+        #else
             starColor *= vec3(0.75, 0.5, 1.0) * 2.0;
         #endif
 

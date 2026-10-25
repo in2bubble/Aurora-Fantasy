@@ -7,7 +7,7 @@ vec3 get_end_cloud(vec3 view_vector, vec3 block_color, float bright, float dithe
     block_color.rgb *= clamp(bright * 0.15 + ((dither - .5) * .05), 0.0, 1.0) * .2 + 1.0;
 
     #if defined DISTANT_HORIZONS && defined DEFERRED_SHADER
-        float d_dh = texture2DLod(dhDepthTex0, gl_FragCoord.xy / vec2(viewWidth, viewHeight), 0.0).r;
+        float d_dh = textureLod(dhDepthTex0, gl_FragCoord.xy / vec2(viewWidth, viewHeight), 0.0).r;
         float linear_d_dh = ld_dh(d_dh);
         if (linear_d_dh < 0.9999) {
             return block_color;
@@ -45,7 +45,7 @@ vec3 get_end_cloud(vec3 view_vector, vec3 block_color, float bright, float dithe
         for (int i = 0; i < samples; i++) {
             float current_value = texture2D(gaux2, (intersection_pos.xz * .0008) + (frameTimeCounter * CLOUD_HI_FACTOR * 3.0)).r;
 
-            #if V_CLOUDS == 2 && CLOUD_VOL_STYLE == 0
+            #if V_CLOUDS == 2
                 current_value += texture2D(gaux2, (intersection_pos.zx * .0008) + (frameTimeCounter * CLOUD_LOW_FACTOR * 3.0)).r;
                 current_value = smoothstep(0.05, 0.95, current_value * 0.5);
             #endif

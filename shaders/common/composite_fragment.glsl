@@ -1,5 +1,4 @@
 #include "/lib/config.glsl"
-const bool colortex1MipmapEnabled = true;
 
 /* Color utils */
 
@@ -14,6 +13,7 @@ const bool colortex1MipmapEnabled = true;
 /* Uniforms */
 
 uniform sampler2D colortex1;
+uniform sampler2D gaux3;
 uniform float far;
 uniform float near;
 uniform float blindness;
@@ -30,14 +30,6 @@ uniform int isEyeInWater;
     uniform float dhFarPlane;
 #endif
 uniform ivec2 eyeBrightnessSmooth;
-
-#if VOL_LIGHT == 2 && defined SHADOW_CASTING && !defined NETHER && !defined THE_END
-    uniform sampler2DShadow shadowtex0;
-    uniform sampler2DShadow shadowtex1;
-    uniform sampler2D shadowcolor0;
-    uniform mat4 shadowModelView;
-    uniform mat4 shadowProjection;
-#endif
 
 #if !defined NETHER && !defined THE_END
     uniform vec3 sunPosition;
@@ -70,16 +62,42 @@ varying float exposure;
     #include "/lib/depth_dh.glsl"
 #endif
 
-#ifdef BLOOM
-    #include "/lib/luma.glsl"
-#endif
+// Also used by the puddle aurora reflection, so not only when bloom is on.
+#include "/lib/luma.glsl"
 
 #define FRAGMENT
 #include "/lib/downscale.glsl"
 
-#if VOL_LIGHT == 2 && defined SHADOW_CASTING && !defined NETHER && !defined THE_END
-    #include "/lib/dither.glsl"
-    #include "/lib/volumetric_light.glsl"
+#if VOL_LIGHT == 2 && defined SHADOW_CASTING && defined COLORED_SHADOW && defined STAINED_GLASS_LIGHT && !defined NETHER && !defined THE_END
+    // Stained-glass shafts rendered at SHAFT_RES by world0/deferred3: rgb is
+    // the transmission, a the linear depth of that texel.
+    uniform sampler2D colortex11;
+
+    // Bilinear fetch on texel centres, weighted by how close each texel's
+    // depth is to this pixel's, so shafts from a distant surface do not smear
+    // over a near silhouette (and the reverse).
+    vec3 shaft_buffer_fetch(vec2 uv, float center_depth) {
+        vec2 buffer_size = max(viewSize * SHAFT_RES, vec2(1.0));
+        vec2 texel = uv * buffer_size - 0.5;
+        vec2 base = floor(texel);
+        vec2 f = texel - base;
+        vec2 lo = vec2(0.5) / buffer_size;
+        vec2 hi = vec2(1.0) - lo;
+        vec2 uv00 = clamp((base + 0.5) / buffer_size, lo, hi);
+        vec2 uv11 = clamp((base + 1.5) / buffer_size, lo, hi);
+        vec4 c00 = textureLod(colortex11, vec2(uv00.x, uv00.y), 0.0);
+        vec4 c10 = textureLod(colortex11, vec2(uv11.x, uv00.y), 0.0);
+        vec4 c01 = textureLod(colortex11, vec2(uv00.x, uv11.y), 0.0);
+        vec4 c11 = textureLod(colortex11, vec2(uv11.x, uv11.y), 0.0);
+
+        float depth_scale = max(center_depth * 0.05, 0.0005);
+        float w00 = (1.0 - f.x) * (1.0 - f.y) * (exp(-abs(c00.a - center_depth) / depth_scale) + 0.001);
+        float w10 = f.x * (1.0 - f.y) * (exp(-abs(c10.a - center_depth) / depth_scale) + 0.001);
+        float w01 = (1.0 - f.x) * f.y * (exp(-abs(c01.a - center_depth) / depth_scale) + 0.001);
+        float w11 = f.x * f.y * (exp(-abs(c11.a - center_depth) / depth_scale) + 0.001);
+        return (c00.rgb * w00 + c10.rgb * w10 + c01.rgb * w01 + c11.rgb * w11)
+            / max(w00 + w10 + w01 + w11, 0.0001);
+    }
 #endif
 
 // Aurora fantasy-puddle reflection system
@@ -155,15 +173,40 @@ float moon_fbm_low(vec2 p) {
 // MAIN FUNCTION ------------------
 
 void main() {
-    vec4 block_color = texture2DLod(colortex1, texcoord, 0);
+    vec4 block_color = textureLod(colortex1, texcoord, 0);
     float fireflyReactiveMask = 0.0;
-    float d = texture2DLod(depthtex0, texcoord, 0).r;
+    float d = textureLod(depthtex0, texcoord, 0).r;
     float linear_d = ld(d);
 
     #if defined DISTANT_RENDER_MOD && defined DISTANT_HORIZONS
-        float dh_d = texture2DLod(dhDepthTex0, texcoord, 0).r;
+        float dh_d = textureLod(dhDepthTex0, texcoord, 0).r;
         float linear_dh_d = ld_dh(dh_d);
         bool is_sky = linear_d > 0.9999 && linear_dh_d > 0.9999;
+
+        // Land drawn by Distant Horizons is softened with distance, as air
+        // takes the fine detail out of far things: a small blur whose radius
+        // grows from under a pixel to a couple of pixels. Only neighbours
+        // that are also distant land are used, so it does not bleed over the
+        // outline of the nearby terrain or into the sky.
+        if (d >= 1.0 && dh_d < 1.0) {
+            float lod_dist = 2.0 * dhNearPlane * dhFarPlane
+                / (dhFarPlane + dhNearPlane - (2.0 * dh_d - 1.0) * (dhFarPlane - dhNearPlane));
+            float lod_ratio = clamp(lod_dist / LOD_HAZE_RANGE, 0.0, 1.0);
+            float lod_radius = mix(0.7, 2.4, smoothstep(0.08, 0.9, lod_ratio)) * viewHeight / 1080.0;
+            vec3 lod_sum = block_color.rgb;
+            float lod_weight = 1.0;
+            const vec2 lod_taps[8] = vec2[8](
+                vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
+                vec2(0.7071, 0.7071), vec2(-0.7071, 0.7071), vec2(0.7071, -0.7071), vec2(-0.7071, -0.7071));
+            for (int lod_i = 0; lod_i < 8; lod_i++) {
+                vec2 lod_uv = texcoord + lod_taps[lod_i] * lod_radius / viewSize;
+                if (textureLod(depthtex0, lod_uv, 0).r >= 1.0 && textureLod(dhDepthTex0, lod_uv, 0).r < 1.0) {
+                    lod_sum += textureLod(colortex1, lod_uv, 0).rgb;
+                    lod_weight += 1.0;
+                }
+            }
+            block_color.rgb = lod_sum / lod_weight;
+        }
     #else
         bool is_sky = linear_d > 0.9999;
     #endif
@@ -177,13 +220,13 @@ void main() {
     // shadowcolor0 contains filtered transmission colour. March it along the
     // camera ray so stained panes produce visible coloured shafts in fog.
     #if VOL_LIGHT == 2 && defined SHADOW_CASTING && defined COLORED_SHADOW && defined STAINED_GLASS_LIGHT && !defined NETHER && !defined THE_END
-    // This is world-space ray marching through the sun shadow map, not SSR.
-    // Sky participates so shafts are visible in air before reaching a floor.
-    if (isEyeInWater == 0) {
-        float rayDither = shifted_eclectic_r_dither(gl_FragCoord.xy);
-        mat4 viewToWorld = gbufferModelViewInverse * gbufferProjectionInverse;
-        vec3 volumetricTransmission = get_volumetric_color_light(
-            rayDither, max(screen_distance, 0.25), viewToWorld);
+    // The march itself (world-space, through the sun shadow map, not SSR) runs
+    // in world0/deferred3 at SHAFT_RES; here it is only upsampled. The shaft
+    // is scaled by daylight, so skip it at night.
+    float daylight = clamp(dot(direct_light_color,
+        vec3(0.2126, 0.7152, 0.0722)) * 1.35, 0.0, 1.0);
+    if (isEyeInWater == 0 && daylight > 0.01) {
+        vec3 volumetricTransmission = shaft_buffer_fetch(texcoord, linear_d);
         // Neutral air is white (zero chroma), whereas a stained pane changes
         // the channel spread.  Measuring max-min preserves yellow and green
         // beams too; subtracting luma made those colours almost invisible.
@@ -196,8 +239,6 @@ void main() {
             / max(transmissionMax, 0.001);
         colouredShaft *= smoothstep(0.025, 0.16, transmissionChroma)
             * transmissionChroma * 0.85;
-        float daylight = clamp(dot(direct_light_color,
-            vec3(0.2126, 0.7152, 0.0722)) * 1.35, 0.0, 1.0);
         block_color.rgb += colouredShaft * direct_light_color * daylight
             * STAINED_GLASS_LIGHT_STRENGTH;
     }
@@ -227,15 +268,9 @@ void main() {
         block_color = mix(block_color, vec4(1.0, .1, 0.0, 1.0), clamp(sqrt(linear_d * (far * 0.125)), 0.0, 1.0));
     }
 
-    #if MC_VERSION >= 11900
         if((blindness > .01 || darknessFactor > .01) && linear_d > 0.999) {
             block_color.rgb = vec3(0.0);
         }
-    #else
-        if(blindness > .01 && linear_d > 0.999) {
-            block_color.rgb = vec3(0.0);
-        }
-    #endif
 
 
     
@@ -256,7 +291,7 @@ void main() {
     // With volumetric clouds enabled, this is drawn in deferred before clouds.
     // Sun/moon use gbufferProjection so they move with the world, not independently.
     // Only the angular RADIUS uses FOV compensation to keep disc size stable.
-    #if !defined(NETHER) && !defined(THE_END) && (V_CLOUDS <= 0 || defined(UNKNOWN_DIM) || defined(NO_CLOUDY_SKY))
+    #if !defined NETHER && !defined THE_END && (V_CLOUDS <= 0 || defined UNKNOWN_DIM || defined NO_CLOUDY_SKY)
 
         // sunPosition is view-space — project through the real game projection matrix
         // so the sun sticks to the sky exactly like every other object in the world.
@@ -411,10 +446,14 @@ void main() {
 
     // === Clean Aurora Fantasy puddle reflections ===
     #if defined RAIN_PUDDLES && !defined NETHER && !defined THE_END
+    // The terrain pass only writes a puddle mask while it is wet or raining
+    // (same rainAmount > 0.001 test), so in clear weather this whole block,
+    // including its three full-screen texture reads, has nothing to find.
+    if (max(wetness, rainStrength) > 0.001)
     {
         // Skip SSR on hand pixels: depthtex0 includes hand, depthtex2 excludes hand & translucents
-        float handDepth = texture2DLod(depthtex0, texcoord, 0).x;
-        float noHandDepth = texture2DLod(depthtex2, texcoord, 0).x;
+        float handDepth = textureLod(depthtex0, texcoord, 0).x;
+        float noHandDepth = textureLod(depthtex2, texcoord, 0).x;
         bool isHandPixel = abs(handDepth - noHandDepth) > 0.0001;
 
         vec4 reflectData = texture2D(colortex9, texcoord);
@@ -433,7 +472,7 @@ void main() {
             vec4 reflectionColor = traceFantasyReflection(
                 viewPos, viewNormal, colortex1, depthtex2);
 
-            #if (COLOR_SCHEME == 8 || COLOR_SCHEME == 11) && defined AURORA_REFLECTIONS
+            #ifdef AURORA_REFLECTIONS
                 vec3 reflectViewDir = reflect(normalize(viewPos), viewNormal);
                 vec3 reflectWorldDir = normalize((gbufferModelViewInverse * vec4(reflectViewDir, 0.0)).xyz);
                 if (reflectWorldDir.y > 0.0) {
@@ -460,9 +499,16 @@ void main() {
     // HDR lens response.  Visibility is sampled from the depth buffer around
     // the projected sun, so a roof, tree, or mountain naturally cuts the
     // flare into a bright edge instead of letting it shine through geometry.
-    #if !defined NETHER && !defined THE_END && defined CINEMATIC_SUN
+    #ifdef CINEMATIC_SUN
+    #if !defined NETHER && !defined THE_END
         vec4 flareSunClip = gbufferProjection * vec4(sunPosition, 1.0);
-        if (flareSunClip.w > 0.0 && isEyeInWater == 0) {
+        // The glare is scaled by horizon fade and clear weather; with the sun
+        // well below the horizon (or in heavy rain) the depth-sampling kernel
+        // below would add nothing, so it is skipped.
+        float flareSunHeight = normalize(
+            (gbufferModelViewInverse * vec4(normalize(sunPosition), 0.0)).xyz).y;
+        if (flareSunClip.w > 0.0 && isEyeInWater == 0
+            && smoothstep(-0.035, 0.055, flareSunHeight) * (1.0 - rainStrength) > 0.001) {
             vec2 flareSunUV = (flareSunClip.xy / flareSunClip.w) * 0.5 + 0.5;
             vec3 flareSunWorldDir = normalize(
                 (gbufferModelViewInverse * vec4(normalize(sunPosition), 0.0)).xyz);
@@ -530,14 +576,25 @@ void main() {
                 flareColor += vec3(0.55, 0.82, 1.0) * ghostA * 0.12;
                 flareColor += vec3(1.0, 0.38, 0.16) * ghostB * 0.10;
                 flareColor += vec3(0.82, 1.0, 0.68) * ghostC * 0.07;
-                block_color.rgb += flareColor * glare;
+                // Per-pixel occlusion: the sun veil and streak must not paint
+                // over the mountain or terrain that hides the sun.
+                float flarePixelDepth = texture2D(depthtex0, texcoord).r;
+                #if defined DISTANT_RENDER_MOD && defined DISTANT_HORIZONS
+                    flarePixelDepth = min(flarePixelDepth, texture2D(dhDepthTex0, texcoord).r);
+                #endif
+                float flarePixelSky = smoothstep(0.9985, 0.99995, flarePixelDepth);
+                block_color.rgb += flareColor * glare * mix(0.06, 1.0, flarePixelSky);
             }
         }
+    #endif
     #endif
 
 
     #if defined FANTASY_LIFE_SYSTEM && FANTASY_FIREFLIES > 0 && !defined NETHER && !defined THE_END
-    if (isEyeInWater == 0) {
+    // Night fireflies. Nothing is visible by day, indoors-underwater or in heavy
+    // rain (the swarm's weather visibility is exactly zero from 0.92), so the
+    // whole block is skipped then.
+    if (isEyeInWater == 0 && day_blend_float(0.0, 0.0, 1.0) >= 0.01 && rainStrength < 0.92) {
         vec4 sceneViewHomogeneous = gbufferProjectionInverse
             * vec4(texcoord * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
         vec3 sceneViewPosition = sceneViewHomogeneous.xyz
@@ -575,10 +632,10 @@ void main() {
                     texcoord.x,
                     mix(texcoord.y, 0.055, groundScanAmount));
                 #ifdef RAIN_PUDDLES
-                    float groundDepth = texture2DLod(
+                    float groundDepth = textureLod(
                         depthtex2, groundSampleCoord, 0).x;
                 #else
-                    float groundDepth = texture2DLod(
+                    float groundDepth = textureLod(
                         depthtex0, groundSampleCoord, 0).x;
                 #endif
 
@@ -688,8 +745,30 @@ void main() {
             frameTimeCounter,
             fireflyReactiveMask
         );
-        block_color.rgb += fireflyLighting;
+        // Fireflies are tiny, sub-pixel lights: at a distance they flicker and
+        // shimmer when the camera moves, like any detail too small for the
+        // pixels. They fade out between 48 and 110 blocks, and are not drawn at
+        // all over land that Distant Horizons draws, where their depth is not
+        // even known to this pass.
+        bool firefly_over_lod = d >= 1.0 && !is_sky;
+        float firefly_fade = firefly_over_lod ? 0.0 : 1.0 - smoothstep(48.0, 110.0, sceneDistance);
+        block_color.rgb += fireflyLighting * firefly_fade;
     }
+    #endif
+
+    // The lens remembers the water: g is 1 while the eye is under water and
+    // drains to 0 over seven seconds after surfacing; b is a splash that is
+    // set on diving in and dies in a second and a half. Read back by the final
+    // pass from the same texel as the exposure (WATER_LENS).
+    vec2 water_lens_state = vec2(0.0);
+    #ifdef WATER_LENS
+        vec3 water_lens_before = texture2D(gaux3, vec2(0.5)).rgb;
+        if (isEyeInWater == 1) {
+            water_lens_state.x = 1.0;
+            water_lens_state.y = water_lens_before.g < 0.99 ? 1.0 : max(water_lens_before.b - frameTime / 1.5, 0.0);
+        } else {
+            water_lens_state.x = max(water_lens_before.g - frameTime / 7.0, 0.0);
+        }
     #endif
 
     #ifdef BLOOM
@@ -708,11 +787,11 @@ void main() {
         gl_FragData[1] = vec4(
             block_color.rgb * bloom_luma,
             fireflyReactiveMask);
-        gl_FragData[2] = vec4(exposure, 0.0, 0.0, 0.0);
+        gl_FragData[2] = vec4(exposure, water_lens_state, 0.0);
     #else
         block_color = clamp(block_color, vec4(0.0), vec4(vec3(50.0), 1.0));
         /* DRAWBUFFERS:16 */
         gl_FragData[0] = block_color;
-        gl_FragData[1] = vec4(exposure, 0.0, 0.0, 0.0);
+        gl_FragData[1] = vec4(exposure, water_lens_state, 0.0);
     #endif
 }

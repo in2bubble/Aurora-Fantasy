@@ -1,4 +1,4 @@
-# Aurora Fantasy 5.5.2
+# Aurora Fantasy 5.6
 
 Aurora Fantasy is a fantasy shader pack for Minecraft Java Edition,
 shaped around magical skies, atmospheric lighting, and a vivid dreamlike style.
@@ -10,6 +10,7 @@ shaped around magical skies, atmospheric lighting, and a vivid dreamlike style.
 - **Modified shader:** [Aurora Fantasy](https://github.com/in2bubble/Aurora-Fantasy)
 - **Additional credit:** [Entokito](https://modrinth.com/user/Entokito)
 - **FXAA 3.11 implementation:** [Simon Rodriguez](http://blog.simonrodriguez.fr/articles/30-07-2016_implementing_fxaa.html)
+- **Ambient occlusion:** inherited from MakeUp, based on Capt Tatsu's (BSL Shaders) implementation
 
 Aurora Fantasy is a modified work based on MakeUp Ultra Fast.
 

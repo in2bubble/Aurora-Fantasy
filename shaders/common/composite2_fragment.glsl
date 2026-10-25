@@ -1,19 +1,5 @@
 #include "/lib/config.glsl"
 
-#if MC_VERSION < 11604
-    const bool colortex0Clear = false;
-    #ifdef AURORA_LEGACY_OPTIFINE
-        const bool colortex1Clear = true;
-    #else
-        const bool colortex1Clear = false;
-    #endif
-    const bool colortex2Clear = false;
-    const bool colortex3Clear = false;
-    const bool gaux1Clear = false;
-    const bool gaux2Clear = false;
-    const bool gaux3Clear = false;
-    const bool gaux4Clear = false;
-#endif
 
 /* Uniforms */
 
@@ -32,6 +18,10 @@ uniform sampler2D colortex1;
     uniform mat4 gbufferPreviousProjection;
     uniform mat4 gbufferPreviousModelView;
     uniform sampler2D depthtex1;
+    #ifdef DISTANT_HORIZONS
+        uniform sampler2D dhDepthTex1;
+        uniform mat4 dhProjectionInverse;
+    #endif
 #endif
 
 /* Ins / Outs */
@@ -57,12 +47,26 @@ varying vec2 texcoord;
 
 void main() {
     if (fragment_cull()) discard;
-    vec4 block_color = texture2DLod(colortex1, texcoord, 0);
+    vec4 block_color = textureLod(colortex1, texcoord, 0);
 
     // Precalc past position and velocity
     #if AA_TYPE > 0
         // Retrojection of previous frame
-        float z_depth = texture2DLod(depthtex1, texcoord, 0).r;
+        float z_depth = textureLod(depthtex1, texcoord, 0).r;
+        // Terrain of the distant levels is not in the vanilla depth buffer; it
+        // is placed with its own depth and projection, so it follows the
+        // camera like any other terrain instead of being treated as sky.
+        mat4 depth_to_view = gbufferProjectionInverse;
+        float place_depth = z_depth;
+        #ifdef DISTANT_HORIZONS
+            if (z_depth >= 1.0) {
+                float lod_depth = textureLod(dhDepthTex1, texcoord, 0).r;
+                if (lod_depth < 1.0) {
+                    depth_to_view = dhProjectionInverse;
+                    place_depth = lod_depth;
+                }
+            }
+        #endif
         vec2 texcoord_past;
         vec3 curr_view_pos;
         vec3 curr_feet_player_pos;
@@ -74,8 +78,8 @@ void main() {
             texcoord_past = texcoord;
         } else {
             curr_view_pos =
-                vec3(vec2(gbufferProjectionInverse[0].x, gbufferProjectionInverse[1].y) * (texcoord * 2.0 - 1.0) + gbufferProjectionInverse[3].xy, gbufferProjectionInverse[3].z);
-            curr_view_pos /= (gbufferProjectionInverse[2].w * (z_depth * 2.0 - 1.0) + gbufferProjectionInverse[3].w);
+                vec3(vec2(depth_to_view[0].x, depth_to_view[1].y) * (texcoord * 2.0 - 1.0) + depth_to_view[3].xy, depth_to_view[3].z);
+            curr_view_pos /= (depth_to_view[2].w * (place_depth * 2.0 - 1.0) + depth_to_view[3].w);
             curr_feet_player_pos = mat3(gbufferModelViewInverse) * curr_view_pos + gbufferModelViewInverse[3].xyz;
 
             prev_feet_player_pos =
@@ -93,7 +97,7 @@ void main() {
         #if defined BLOOM && defined FANTASY_LIFE_SYSTEM && FANTASY_FIREFLIES > 0
             fireflyReactive = smoothstep(
                 0.006, 0.16,
-                texture2DLod(gaux1, texcoord, 0.0).a);
+                textureLod(gaux1, texcoord, 0.0).a);
         #endif
 
         #ifdef DOF

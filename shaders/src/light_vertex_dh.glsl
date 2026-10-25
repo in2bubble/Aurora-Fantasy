@@ -63,11 +63,8 @@ float omni_strength = (direct_light_strength * .125) + 1.0;
     LIGHT_DAY_COLOR * day_blend_lgcy(vec3(1.0, 1.0, 1.5), vec3(1.25), vec3(1.0)), 
     LIGHT_NIGHT_COLOR * day_blend_float_lgcy(0.0, 1.0, 1.0));
 
-    #if COLOR_SCHEME == 11
-    direct_light_color *= day_blend_float(2.0, 1.25, 2.0);
-    #endif
     
-    #if defined IS_IRIS && defined THE_END && MC_VERSION >= 12109
+    #if defined THE_END
         direct_light_color += (endFlashIntensity * endFlashIntensity * 0.05);
     #endif
 #endif
@@ -84,11 +81,7 @@ float vis_sky_8 = vis_sky_4 * vis_sky_4;
 #elif defined NETHER
     omni_light = LIGHT_DAY_COLOR * 2.0;
 #else
-    #if COLOR_SCHEME == 11
-        float rain_mul = day_blend_float(0.5, 0.4, 0.4);
-    #else
         float rain_mul = day_blend_float(0.4, 0.2, 0.333);
-    #endif
     
     direct_light_color = mix(
         direct_light_color,
@@ -97,36 +90,17 @@ float vis_sky_8 = vis_sky_4 * vis_sky_4;
     );
 
     // Minimal light / Omni color
-    #if COLOR_SCHEME == 8
         vec3 omni_color = saturate(mix(hi_sky_color_rgb * day_blend_float(4.0, 3.75, 4.0) * (OMNI_MUL + 0.15), direct_light_color * day_blend_float(1.5, 0.3, 7.0) * OMNI_MUL, OMNI_TINT), 0.333);
-    #elif COLOR_SCHEME == 11
-        vec3 omni_color = direct_light_color * (OMNI_MUL + day_blend_float(0.1, 0.1, 0.5));
-    #else
-        vec3 omni_color = mix(hi_sky_color_rgb, direct_light_color * 0.45, OMNI_TINT) * (OMNI_MUL + 0.7);
-    #endif
 
     float omni_color_luma = luma(omni_color);
     
-    #if defined SIMPLE_AUTOEXP && COLOR_SCHEME != 11
-        float luma_ratio = clamp(AVOID_DARK_LEVEL / max(omni_color_luma, 0.0001) * 0.01, day_blend_float(0.7, 0.4, 0.0) / 4 * AVOID_DARK_LEVEL, 10.0);    
-    #elif defined SIMPLE_AUTOEXP && COLOR_SCHEME == 11
-        float luma_ratio = clamp(AVOID_DARK_LEVEL / max(omni_color_luma, 0.0001) * 0.01, day_blend_float(0.4, 0.45, 0.6) / 4 * AVOID_DARK_LEVEL, 10.0);
-    #else
-        float luma_ratio = clamp(AVOID_DARK_LEVEL / max(omni_color_luma, 0.0001) * 0.01, 0.03125 * AVOID_DARK_LEVEL, 10.0);
-    #endif
+    float luma_ratio = clamp(AVOID_DARK_LEVEL / max(omni_color_luma, 0.0001) * 0.01, 0.03125 * AVOID_DARK_LEVEL, 10.0);
     
     vec3 omni_color_min = omni_color * luma_ratio;
     omni_color = max(omni_color, omni_color_min);
 
-    #ifndef SIMPLE_AUTOEXP
-        omni_color_min = mix(omni_color_min, omni_color_min * day_blend_float(1.0, 10.0, 1.5), vis_sky_2);
-    #endif
-
-    #if defined SIMPLE_AUTOEXP
-        omni_light = mix(omni_color_min, omni_color * 2, vis_sky_4);
-    #else
-        omni_light = mix(omni_color_min, omni_color, vis_sky_4);
-    #endif
+    omni_color_min = mix(omni_color_min, omni_color_min * day_blend_float(1.0, 10.0, 1.5), vis_sky_2);
+    omni_light = mix(omni_color_min, omni_color, vis_sky_4);
 
     // Match nearby terrain's calm rainy-night visibility in Distant Horizons.
     float dh_night_amount = day_blend_float(0.0, 0.0, 1.0);

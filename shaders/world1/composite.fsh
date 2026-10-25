@@ -1,4 +1,4 @@
-#version 120
+#version 330 compatibility
 /* Aurora Fantasy - composite.fsh
 Render: Bloom and volumetric light
 

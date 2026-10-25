@@ -41,6 +41,14 @@ vec3 getAurora(vec3 viewDir, vec3 sunPos) {
     float nightFactor = day_blend_float(0.0, 0.0, 1.0);
     if (nightFactor < 0.01) return vec3(0.0);
 
+    // The horizon fade at the end of this function is exactly zero at and
+    // below the horizon, so none of the ribbon work is needed there.
+    #ifdef DISTANT_RENDER_MOD
+        if (viewDir.y <= -0.15) return vec3(0.0);
+    #else
+        if (viewDir.y <= 0.0) return vec3(0.0);
+    #endif
+
     // Rain clouds veil almost all aurora energy.  Keep a tiny residual glow so
     // transitions into and out of rain remain natural instead of popping.
     float rainVeil = smoothstep(0.05, 0.85, rainStrength);
@@ -114,8 +122,13 @@ vec3 getAurora(vec3 viewDir, vec3 sunPos) {
         
         // --- VISUALS ---
         float width = 1.0 + 0.4 * cos(seed + time * 0.5);
-        float glow = exp(-d * 2.0 / width); 
-        
+        float glow = exp(-d * 2.0 / width);
+
+        // Far from the ribbon the glow is a hair above zero; its noise lookup
+        // (the costly part) could add at most ~1e-4, far below what the
+        // post-process can show, so skip it.
+        if (glow < 0.0001) continue;
+
         float noise = aurora_fbm(p * 0.5 + vec2(drift, i));
         glow *= smoothstep(0.0, 1.0, noise + 0.4); 
         

@@ -1,0 +1,18 @@
+{
+    "version": 1,
+    "uniforms": [
+        "gbufferModelViewInverse",
+        "sunPosition",
+        "rainStrength",
+        "viewWidth",
+        "viewHeight",
+        "vxProjInv",
+        "vxRenderDistance"
+    ],
+    "samplers": ["gaux4"],
+    "opaqueDrawBuffers": [1],
+    "translucentDrawBuffers": [1],
+    "blending": {
+        "-1": ["SRC_ALPHA", "ONE_MINUS_SRC_ALPHA", "ONE", "ONE_MINUS_SRC_ALPHA"]
+    }
+}

@@ -29,11 +29,37 @@ void main() {
     texcoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
     shadow_tint = gl_Color;
     
-    vec4 position = shadowModelViewInverse * shadowProjectionInverse * (gl_ProjectionMatrix * (gl_ModelViewMatrix * gl_Vertex));
-    gl_Position = shadowProjection * shadowModelView * position;
+    // shadowProjection * shadowModelView * (their inverses) * clip is the
+    // identity, so the clip-space position is used directly.
+    vec4 shadow_view_position = gl_ModelViewMatrix * gl_Vertex;
+    vec4 clip_position = gl_ProjectionMatrix * shadow_view_position;
+    gl_Position = clip_position;
 
-    vec4 positions = shadowModelViewInverse * shadowProjectionInverse * (gl_ProjectionMatrix * (gl_ModelViewMatrix * gl_Vertex));
-    worldPos = positions.xyz;
+    // Distant water surface and small plants cost shadow-map rasterisation
+    // but are not visible in the shadow at that range, so they are dropped
+    // beyond a fixed distance from the camera.
+    float shadow_cull_range = 0.0;
+    if (mc_Entity.x == ENTITY_WATER) {
+        shadow_cull_range = 56.0;
+    } else if (mc_Entity.x == ENTITY_SMALLGRASS || mc_Entity.x == ENTITY_LOWERGRASS
+        || mc_Entity.x == ENTITY_UPPERGRASS || mc_Entity.x == ENTITY_SMALLENTS
+        || mc_Entity.x == ENTITY_SMALLENTS_NW) {
+        shadow_cull_range = 40.0;
+    }
+    bool shadow_culled = false;
+    if (shadow_cull_range > 0.0) {
+        vec3 camera_relative = (shadowModelViewInverse * shadow_view_position).xyz;
+        shadow_culled = dot(camera_relative, camera_relative) > shadow_cull_range * shadow_cull_range;
+    }
+
+    // Only the caustics fragment path reads the world position, and only for
+    // water vertices.
+    worldPos = vec3(0.0);
+    #ifdef CAUSTICS
+        if (mc_Entity.x == ENTITY_WATER) {
+            worldPos = (shadowModelViewInverse * shadowProjectionInverse * clip_position).xyz;
+        }
+    #endif
 
     float dist = length(gl_Position.xy);
     float distortFactor = dist * SHADOW_DIST + (1.0 - SHADOW_DIST);
@@ -46,17 +72,22 @@ void main() {
         is_noshadow = 1.0;
     }
 
+    // Always written: the fragment shader reads it whether or not coloured
+    // shadows are enabled.
+    is_water = (mc_Entity.x == ENTITY_WATER) ? 1.0 : 0.0;
+
     #ifdef COLORED_SHADOW
-        is_water = 0.0;
         is_stained_glass = 0.0;
 
-        if(mc_Entity.x == ENTITY_WATER) {
-            is_water = 1.0;
-        }
         if(mc_Entity.x == ENTITY_STAINED_LIGHT) {
             is_stained_glass = 1.0;
         }
     #else
         is_stained_glass = 0.0;
     #endif
+
+    // Outside clip space on z, so the triangle is discarded before raster.
+    if (shadow_culled) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    }
 }

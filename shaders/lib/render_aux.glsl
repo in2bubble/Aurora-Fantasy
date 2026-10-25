@@ -3,7 +3,7 @@
  / /___/ /  / / / _/
 /____/___/ /_/ /___/
 
-Aurora Fantasy 5.5.2 - render_aux.glsl
+Aurora Fantasy 5.6 - render_aux.glsl
 Render auxiliary calculations. - Cálculos auxiliares de renderização.
 */
 
@@ -21,13 +21,6 @@ float noise2D_grid(vec2 p) {
 }
 
 /*
-float noise2D_grid_inclined(vec2 p) {
-    float shear_factor = 0.5; 
-    vec2 p_inclined = vec2(p.x + p.y * shear_factor, p.y);
-    vec2 i = floor(p_inclined); 
-    
-    return hash21(i);
-}
 Uncomment when needed. */
 
 vec3 reconstructWorldPosition(float depth, vec2 resolution) {

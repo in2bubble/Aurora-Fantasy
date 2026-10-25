@@ -3,14 +3,17 @@ Draws the screen-space sun and moon. Include before volumetric clouds so clouds
 can occlude the discs and halos naturally.
 */
 
-#if defined IS_IRIS || defined IRIS
-uniform sampler2D auroraMoonTexture;
-uniform sampler2D auroraSunTexture;
+// Iris binds the painted discs through customTexture; OptiFine has no
+// customTexture, so shaders.properties binds the same files to the unused
+// colortex13 / colortex14 units of the deferred stage instead.
+#ifdef IS_IRIS
+    uniform sampler2D auroraMoonTexture;
+    uniform sampler2D auroraSunTexture;
 #else
-uniform sampler2D colortex0;
-uniform sampler2D colortex2;
-#define auroraMoonTexture colortex0
-#define auroraSunTexture colortex2
+    uniform sampler2D colortex13;
+    uniform sampler2D colortex14;
+    #define auroraMoonTexture colortex13
+    #define auroraSunTexture colortex14
 #endif
 
 // Roll bright painted texels into a controlled HDR shoulder. Limiting luminance
@@ -86,6 +89,10 @@ vec3 draw_sky_astro(vec3 sky_color, vec2 uv, bool is_sky_pixel) {
                 dot(sunViewWorldDir, sunRight),
                 dot(sunViewWorldDir, sunUp)) / sunForward;
             float sunDist = length(sunPlane);
+            float gazeGlowRadius = mix(0.42000, sunOuterGlowRad, directSunGaze);
+            // Disc, corona and halo all end at this radius; pixels beyond it
+            // skip the whole (colour-grading heavy) block below.
+            if (sunDist < max(gazeGlowRadius, sunRad + 0.01)) {
             float sunSceneExposure = clamp(
                 texture2D(gaux3, vec2(0.5)).r,
                 0.65,
@@ -232,7 +239,6 @@ vec3 draw_sky_astro(vec3 sky_color, vec2 uv, bool is_sky_pixel) {
                 sky_color = mix(sky_color, sunColor, alpha);
             }
 
-            float gazeGlowRadius = mix(0.42000, sunOuterGlowRad, directSunGaze);
             if (sunDist < gazeGlowRadius) {
                 float coronaGlow = 1.0
                     - smoothstep(sunRad, sunCoronaRad, sunDist);
@@ -283,6 +289,7 @@ vec3 draw_sky_astro(vec3 sky_color, vec2 uv, bool is_sky_pixel) {
                     / sunHaloExposureComp
                     * weatherVisibility * sunHorizonFade * SUN_GLARE_STRENGTH;
             }
+            }
         }
     }
 
@@ -311,6 +318,9 @@ vec3 draw_sky_astro(vec3 sky_color, vec2 uv, bool is_sky_pixel) {
                 dot(viewWorldDir, moonRight),
                 dot(viewWorldDir, moonUp)) / moonForward;
             float dist = length(moonPlane);
+            // Same early-out as the sun: nothing of the moon lies beyond its
+            // outer glow radius.
+            if (dist < moonOuterGlowRad + 0.01) {
             float moonSceneExposure = clamp(
                 texture2D(gaux3, vec2(0.5)).r,
                 0.65,
@@ -485,6 +495,7 @@ vec3 draw_sky_astro(vec3 sky_color, vec2 uv, bool is_sky_pixel) {
                 sky_color += (corona + moonHaloColor * halo)
                     * haloPhase / haloExposureComp
                     * weatherVisibility * moonHorizonFade;
+            }
             }
         }
     }

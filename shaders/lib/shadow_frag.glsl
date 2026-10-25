@@ -2,6 +2,29 @@ float shadow_sample(sampler2DShadow s, vec3 c) {
     return texture(s, c);
 }
 
+#if defined COLORED_SHADOW && defined STAINED_GLASS_LIGHT
+    uniform mat4 shadowProjection;
+
+    // Shadow-map depth is zNDC * 0.2 * 0.5 + 0.5 (see get_shadow_pos), so one
+    // block along the light direction is 0.1 * |shadowProjection[2][2]|.
+    float stained_reach_depth() {
+        return STAINED_GLASS_REACH * 0.1 * abs(shadowProjection[2][2]);
+    }
+
+    // 1 where the occluder above this receiver is within the reach, 0 beyond.
+    // The shadow depth texture only answers "is this depth behind the stored
+    // one?", so the reach is asked twice (full and 60%) and averaged, which
+    // fades the coloured light out instead of cutting it at a hard edge. The
+    // stored depth is the nearest layer, i.e. the pane, because translucent
+    // geometry is in both depth textures on this Iris version.
+    float stained_reach(sampler2DShadow depth_texture, vec3 receiver) {
+        float reach_depth = stained_reach_depth();
+        return 0.5 * (
+            shadow_sample(depth_texture, vec3(receiver.xy, receiver.z - reach_depth))
+            + shadow_sample(depth_texture, vec3(receiver.xy, receiver.z - reach_depth * 0.6)));
+    }
+#endif
+
 // Profile-scaled rotated disk sampling. The per-frame rotation works with TAA
 // to smooth the penumbra while SHADOW_SAMPLES controls the actual quality cost.
 vec2 aurora_shadow_disk_offset(int sample_index, float dither, float radius) {
@@ -9,8 +32,11 @@ vec2 aurora_shadow_disk_offset(int sample_index, float dither, float radius) {
     float sample_radius = sqrt(sample_position / float(SHADOW_SAMPLES));
     float sample_angle = sample_position * 2.399963229728653
         + dither * 6.283185307179586;
+    // The penumbra is a deliberate soft blur, so its width is kept in world
+    // space: maps below 1536 use the same offset as 1536 instead of a wider
+    // one, which lets a smaller (cheaper) shadow map look as soft as before.
     return vec2(cos(sample_angle), sin(sample_angle))
-        * sample_radius * radius / float(shadowMapResolution);
+        * sample_radius * radius / max(float(shadowMapResolution), 1536.0);
 }
 
 vec3 get_shadow(vec3 the_shadow_pos, float dither) {
@@ -57,9 +83,12 @@ vec3 get_shadow(vec3 the_shadow_pos, float dither) {
                     0.001);
                 float transmission = mix(0.52, 0.86,
                     clamp(1.0 - colored_tex.a, 0.0, 1.0));
-                return clamp(mix(vec3(0.08), glass_tint, 0.92)
+                vec3 glass_light = clamp(mix(vec3(0.08), glass_tint, 0.92)
                     * transmission * STAINED_GLASS_LIGHT_STRENGTH,
                     vec3(0.0), vec3(1.0));
+                // Beyond the reach the pane no longer tints this surface.
+                return mix(vec3(1.0), glass_light,
+                    stained_reach(shadowtex0, the_shadow_pos));
             }
             #endif
 
@@ -104,6 +133,12 @@ vec3 get_shadow(vec3 the_shadow_pos, float dither) {
                     the_shadow_pos.z - z_bias
                 );
                 float detector = shadow_sample(shadowtex0, sample_pos);
+                // A fully lit sample contributes exactly 1.0 whatever the
+                // other two buffers hold, so skip their reads.
+                if (detector >= 1.0) {
+                    final_color += vec3(1.0);
+                    continue;
+                }
                 float black = shadow_sample(shadowtex1, sample_pos);
                 vec4 color_sample = texture2D(
                     shadowcolor0,
@@ -124,6 +159,9 @@ vec3 get_shadow(vec3 the_shadow_pos, float dither) {
                         clamp(1.0 - color_sample.a, 0.0, 1.0));
                     processed = mix(vec3(0.08), glass_tint, 0.92)
                         * transmission * STAINED_GLASS_LIGHT_STRENGTH;
+                    // Beyond the reach the pane no longer tints this surface.
+                    processed = mix(vec3(1.0), processed,
+                        stained_reach(shadowtex0, sample_pos));
                     // Do not let the opaque-depth comparison darken the
                     // transmitted-light result a second time.
                     black = 1.0;

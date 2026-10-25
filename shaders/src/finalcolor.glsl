@@ -52,17 +52,20 @@ float fog_adj2 = mix(fog_adj, clamp(fog_adj * 1.75, 0.0, 2.0 - final_sun_factor)
         float fog_blend = min(
             fog_adj * mix(1.0, mix(1.18, 0.82, rainy_night), cinematic_rain_haze),
             mix(0.72, mix(0.86, 0.64, rainy_night), cinematic_rain_haze));
+        #ifdef DISTANT_HORIZONS
+            // With the distant levels the nearby world carries the same haze
+            // curve they do (src/finalcolor_dh.glsl), so where one gives way to
+            // the other the colour and the depth of the air match and there is
+            // no edge between them.
+            fog_blend = max(fog_blend, 0.80 * (1.0 - exp(-2.6 * pow(clamp(gl_FogFragCoord / LOD_HAZE_RANGE, 0.0, 1.0), 1.2))));
+        #endif
 
-        #if MC_VERSION >= 11900
             vec3 fog_texture;
             if(darknessFactor > .01) {
                 fog_texture = vec3(0.0);
             } else {
                 fog_texture = safe_fog_color;
             }
-        #else
-            vec3 fog_texture = safe_fog_color;
-        #endif
         #if defined GBUFFER_ENTITIES
             if(isEyeInWater == 0 && entityId != 10101 && FOG_ADJUST < 15.0) {  // In the air
                 block_color.rgb = mix(block_color.rgb, fog_texture, fog_blend);
@@ -75,12 +78,6 @@ float fog_adj2 = mix(fog_adj, clamp(fog_adj * 1.75, 0.0, 2.0 - final_sun_factor)
     #endif
 #endif
 
-#if MC_VERSION >= 11900
     if(blindness > .01 || darknessFactor > .01) {
         block_color.rgb = mix(block_color.rgb, vec3(0.0), max(blindness, darknessLightFactor) * gl_FogFragCoord * 0.2);
     }
-#else
-    if(blindness > .01) {
-        block_color.rgb = mix(block_color.rgb, vec3(0.0), blindness * gl_FogFragCoord * 0.2);
-    }
-#endif

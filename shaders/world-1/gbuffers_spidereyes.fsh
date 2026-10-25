@@ -1,4 +1,4 @@
-#version 120
+#version 330 compatibility
 /* Aurora Fantasy - gbuffers_spidereyes.fsh
 Render: Some creatures eyes (like spider)
 

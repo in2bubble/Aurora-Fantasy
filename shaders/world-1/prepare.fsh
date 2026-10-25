@@ -1,5 +1,4 @@
-#version 120
-#extension GL_ARB_shader_texture_lod : enable
+#version 330 compatibility
 /* Aurora Fantasy - prepare.fsh */
 
 #define NETHER

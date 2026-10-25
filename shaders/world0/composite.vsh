@@ -1,10 +1,11 @@
-#version 120
-/* Aurora Fantasy - composite.fsh
+#version 330 compatibility
+/* Aurora Fantasy - composite.vsh
 Render: Bloom and volumetric light
 
 in2bubble - Based on MakeUp by KDXavier - GNU Lesser General Public License v3.0
 */
 
 #define COMPOSITE_SHADER
+
 
 #include "/common/composite_vertex.glsl"

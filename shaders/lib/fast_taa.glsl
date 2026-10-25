@@ -14,14 +14,14 @@ in2bubble - Based on MakeUp by KDXavier - GNU Lesser General Public License v3.0
     ) {
         vec3 current = block_color;
 
-        vec3 previous = texture2DLod(colortex3, texcoord_past, 0.0).rgb;
+        vec3 previous = textureLod(colortex3, texcoord_past, 0.0).rgb;
 
         vec2 px = vec2(pixel_size_x, pixel_size_y);
 
-        vec3 n0 = texture2DLod(colortex1, texcoord + vec2(-px.x, 0.0), 0.0).rgb;
-        vec3 n1 = texture2DLod(colortex1, texcoord + vec2( px.x, 0.0), 0.0).rgb;
-        vec3 n2 = texture2DLod(colortex1, texcoord + vec2(0.0, -px.y), 0.0).rgb;
-        vec3 n3 = texture2DLod(colortex1, texcoord + vec2(0.0,  px.y), 0.0).rgb;
+        vec3 n0 = textureLod(colortex1, texcoord + vec2(-px.x, 0.0), 0.0).rgb;
+        vec3 n1 = textureLod(colortex1, texcoord + vec2( px.x, 0.0), 0.0).rgb;
+        vec3 n2 = textureLod(colortex1, texcoord + vec2(0.0, -px.y), 0.0).rgb;
+        vec3 n3 = textureLod(colortex1, texcoord + vec2(0.0,  px.y), 0.0).rgb;
 
         vec3 nmin = min(current, min(n0, min(n1, min(n2, n3))));
         vec3 nmax = max(current, max(n0, max(n1, max(n2, n3))));
@@ -57,12 +57,12 @@ in2bubble - Based on MakeUp by KDXavier - GNU Lesser General Public License v3.0
         if (clamp(texcoord_past, 0.0, 1.0) != texcoord_past) {
             return current_color;
         } else {
-            vec3 previous = texture2DLod(colortex3, texcoord_past, 0.0).rgb;
+            vec3 previous = textureLod(colortex3, texcoord_past, 0.0).rgb;
 
-            vec3 near_color0 = texture2DLod(colortex1, texcoord + vec2(-pixel_size_x, 0.0), 0.0).rgb;
-            vec3 near_color1 = texture2DLod(colortex1, texcoord + vec2(pixel_size_x, 0.0), 0.0).rgb;
-            vec3 near_color2 = texture2DLod(colortex1, texcoord + vec2(0.0, -pixel_size_y), 0.0).rgb;
-            vec3 near_color3 = texture2DLod(colortex1, texcoord + vec2(0.0, pixel_size_y), 0.0).rgb;
+            vec3 near_color0 = textureLod(colortex1, texcoord + vec2(-pixel_size_x, 0.0), 0.0).rgb;
+            vec3 near_color1 = textureLod(colortex1, texcoord + vec2(pixel_size_x, 0.0), 0.0).rgb;
+            vec3 near_color2 = textureLod(colortex1, texcoord + vec2(0.0, -pixel_size_y), 0.0).rgb;
+            vec3 near_color3 = textureLod(colortex1, texcoord + vec2(0.0, pixel_size_y), 0.0).rgb;
             
             vec3 nmin =
                 min(current_color, min(near_color0, min(near_color1, min(near_color2, near_color3))));
@@ -108,12 +108,12 @@ vec4 fast_taa_depth(
     if (clamp(texcoord_past, 0.0, 1.0) != texcoord_past) {
         return current_color;
     } else {
-        vec4 previous = texture2DLod(colortex3, texcoord_past, 0.0);
+        vec4 previous = textureLod(colortex3, texcoord_past, 0.0);
 
-        vec4 near_color0 = texture2DLod(colortex1, texcoord + vec2(-pixel_size_x, 0.0), 0.0);
-        vec4 near_color1 = texture2DLod(colortex1, texcoord + vec2(pixel_size_x, 0.0), 0.0);
-        vec4 near_color2 = texture2DLod(colortex1, texcoord + vec2(0.0, -pixel_size_y), 0.0);
-        vec4 near_color3 = texture2DLod(colortex1, texcoord + vec2(0.0, pixel_size_y), 0.0);
+        vec4 near_color0 = textureLod(colortex1, texcoord + vec2(-pixel_size_x, 0.0), 0.0);
+        vec4 near_color1 = textureLod(colortex1, texcoord + vec2(pixel_size_x, 0.0), 0.0);
+        vec4 near_color2 = textureLod(colortex1, texcoord + vec2(0.0, -pixel_size_y), 0.0);
+        vec4 near_color3 = textureLod(colortex1, texcoord + vec2(0.0, pixel_size_y), 0.0);
 
         vec4 nmin =
             min(current_color, min(near_color0, min(near_color1, min(near_color2, near_color3))));

@@ -59,9 +59,8 @@ uniform mat4 gbufferModelViewInverse;
   // Don't remove
 #endif
 
-#if defined CLOUD_REFLECTION && (V_CLOUDS > 0 && !defined UNKNOWN_DIM) && !defined NETHER
-    uniform vec3 cameraPosition;
-#endif
+// Used by the cloud reflection.
+uniform vec3 cameraPosition;
 
 uniform float blindness;
 
@@ -131,201 +130,117 @@ vec3 nfragpos = normalize(fragpos.xyz);
 #define FRAGMENT
 #include "/lib/downscale.glsl"
 
+// With Distant Horizons installed the surface normal of the water arrives
+// pointing down (measured: the dot product with the view ray was positive,
+// where it is negative without the mod), which made the Fresnel term come out
+// at its maximum and the water a mirror. The normal and its binormal (which
+// follows the normal's sign) are turned to face the viewer when the eye is
+// above the surface; from below the surface they stay as they are, as before.
+vec3 water_normal_o = vec3(0.0, 1.0, 0.0);
+vec3 binormal_o = vec3(0.0, 0.0, 1.0);
+
+#include "/lib/water_aurora.glsl"
+
 // MAIN FUNCTION ------------------
 
 void main() {
     if(fragment_cull()) discard;
     vec2 eye_bright_smooth = vec2(eyeBrightnessSmooth);
 
-    #if SHADOW_TYPE == 1 || defined DISTANT_HORIZONS || (defined CLOUD_REFLECTION && (V_CLOUDS > 0 && !defined UNKNOWN_DIM) && !defined NETHER) || SSR_TYPE > 0
+    // Without Distant Horizons the far side of a glass block is culled, so a
+    // pane is drawn once. With the mod installed those back faces are drawn
+    // too (measured: about one in seven glass pixels was a back face, none
+    // without the mod), and their frames show through the pane as extra lines
+    // at places where no edge is. Back faces of glass are dropped to match.
+    #ifdef DISTANT_HORIZONS
+        if (block_type > 1.5 && block_type < 2.9 && !gl_FrontFacing) {
+            discard;
+        }
+    #endif
+
+    float normal_side = (isEyeInWater == 0 && dot(water_normal, fragposition) > 0.0) ? -1.0 : 1.0;
+    water_normal_o = water_normal * normal_side;
+    binormal_o = binormal * normal_side;
+
+    #if SHADOW_TYPE == 1 || defined DISTANT_HORIZONS || (defined CLOUD_REFLECTION && (V_CLOUDS > 0 && !defined UNKNOWN_DIM) && !defined NETHER) || REFLECTION == 1
         #if AA_TYPE > 0
             float dither = shifted_r_dither(gl_FragCoord.xy);
         #else
             float dither = r_dither(gl_FragCoord.xy);
-            // dither = 0.0;
         #endif
     #else
         float dither = 1.0;
     #endif
 
-    // vec4 block_color = texture2D(gtexture, texcoord);
     vec4 block_color;
     vec3 real_light;
 
-    #ifdef VANILLA_WATER
-        vec3 water_normal_base = vec3(0.0, 0.0, 1.0);
-    #else
-        vec3 water_normal_base = normal_waves(worldposition.xzy);
-    #endif
-    
-    vec3 surface_normal;
+    float view_distance = length(fragposition);
+    vec2 swell = vec2(0.0);
+    vec3 water_normal_base = vec3(0.0, 0.0, 1.0);
+    if (block_type > 2.5) {
+        water_normal_base = aw_waves(worldposition.xz - worldposition.y * 0.2, view_distance, rainStrength, visible_sky, swell);
+    }
+
     float is_water = step(2.5, block_type);
-    surface_normal = get_normals(mix(vec3(0.0, 0.0, 1.0), water_normal_base, is_water), fragposition);
+    vec3 surface_normal = aw_surface_normal(mix(vec3(0.0, 0.0, 1.0), water_normal_base, is_water), fragposition);
 
     float normal_dot_eye = dot(surface_normal, normalize(fragposition));
     float fresnel = square_pow(1.0 + normal_dot_eye);
 
+    // Water only mirrors what is above it: a slope that tilts the reflection
+    // below the horizon is folded back up. Glass and ice are flat mirrors in
+    // any orientation, so a pane seen from above reflects the ground below
+    // the horizon, not the sky.
     vec3 reflect_water_vec = reflect(fragposition, surface_normal);
+    float reflect_below_horizon = dot(reflect_water_vec, up_vec);
+    if (is_water > 0.5 && reflect_below_horizon < 0.0) {
+        reflect_water_vec -= 2.0 * reflect_below_horizon * up_vec;
+    }
     vec3 norm_reflect_water_vec = normalize(reflect_water_vec);
 
-    vec3 sky_color_reflect;
-    if(isEyeInWater == 0 || isEyeInWater == 2) {
-        sky_color_reflect = mix(current_low_sky_color, hi_sky_color, sqrt(clamp(dot(norm_reflect_water_vec, up_vec), 0.0001, 1.0)));
-    } else {
-        sky_color_reflect = hi_sky_color * .5 * ((eye_bright_smooth.y * .8 + 48) * 0.004166666666666667);
+    // The reflected sky. Water looks it up in aw_compose, and only where the
+    // traced reflection does not already cover it; glass and ice use it here,
+    // without the flat cloud layer (see aw_reflected_sky).
+    vec3 flat_reflect_water_vec = normalize(reflect(fragposition, water_normal_o));
+    vec3 sky_color_reflect = vec3(0.0);
+    if (!(block_type > 2.9 && block_type < 3.1)) {
+        sky_color_reflect = aw_sky_reflect(norm_reflect_water_vec, flat_reflect_water_vec, 0.0);
     }
 
-    sky_color_reflect = xyz_to_rgb(sky_color_reflect);
-
-    #if !defined NETHER && !defined THE_END
-        vec3 worldReflectDir = normalize((gbufferModelViewInverse * vec4(reflect_water_vec, 0.0)).xyz);
-        #if (COLOR_SCHEME == 8 || COLOR_SCHEME == 11) && defined AURORA_REFLECTIONS
-            vec3 auroraReflect = getAurora(worldReflectDir, sunPosition);
-            sky_color_reflect += auroraReflect;
-        #endif
-
-        #if defined CLOUD_REFLECTION && (V_CLOUDS > 0 && !defined UNKNOWN_DIM)
-            sky_color_reflect = get_cloud(worldReflectDir, sky_color_reflect, 0.0, dither, worldposition.xyz, int(CLOUD_STEPS_AVG * 0.5), umbral, cloud_color, dark_cloud_color, 1.0);
-        #endif
-    #endif
-
     if(block_type > 2.9 && block_type < 3.1) {  // Water
-        #ifdef VANILLA_WATER
-            block_color = texture2D(gtexture, texcoord);
-            #if defined SHADOW_CASTING && !defined NETHER
-                #if defined COLORED_SHADOW
-                    vec3 shadow_c = get_colored_shadow(shadow_pos, dither);
-                    shadow_c = mix(shadow_c, vec3(1.0), shadow_diffuse);
-                #else
-                    vec3 shadow_c = get_shadow(shadow_pos, dither);
-                    shadow_c = mix(shadow_c, vec3(1.0), shadow_diffuse);
-                #endif
-            #else
-                vec3 shadow_c = vec3(abs((light_mix * 2.0) - 1.0));
-            #endif
 
-            float fresnel_tex = luma(block_color.rgb);
+            (direct_light_strength * visible_sky * direct_light_color) * (1.0 - rainStrength * 0.75) +
+            candle_color;
 
-            real_light = omni_light +
-                (direct_light_strength * max(shadow_c, vec3(0.35)) * direct_light_color) * (1.0 - rainStrength * 0.75) +
-                candle_color;
+        float vertical_gap;
+        block_color = vec4(aw_water_body(fragposition, water_normal_base, swell, real_light, vertical_gap), 1.0);
 
-            real_light *= (fresnel_tex * 2.0) - 0.25;
+        // Wave edges turned to the viewer glow with light scattered inside.
+        float sss_factor = pow(max(1.0 + normal_dot_eye, 0.0), 3.0) * 0.08;
+        vec3 sss_color = day_blend(
+            vec3(0.3, 0.4, 0.6),   // Sunset: soft blue-violet glow
+            vec3(0.2, 0.5, 0.6),   // Day: teal edge glow
+            vec3(0.1, 0.2, 0.5)    // Night: subtle blue glow
+        );
+        block_color.rgb += sss_color * sss_factor * real_light * visible_sky;
 
-            block_color.rgb *= mix(real_light, vec3(1.0), nightVision * .125) * tint_color.rgb;
+        fresnel = mix(fresnel, pow(fresnel, 0.7), 0.4);
 
-            block_color.rgb = water_shader(fragposition, surface_normal, block_color.rgb, sky_color_reflect, norm_reflect_water_vec, fresnel, visible_sky, dither, direct_light_color);
+        // Crest sparkle. At night it alternates between the aurora's teal and
+        // violet with the swell.
+        float sparkle = pow(max(water_normal_base.x * water_normal_base.y, 0.0), 8.0);
+        vec3 sparkle_color = day_blend(
+            vec3(0.7, 0.6, 0.5),   // Sunset: warm gold
+            vec3(0.8, 0.9, 1.0),   // Day: white-blue
+            mix(vec3(0.2, 0.8, 0.75), vec3(0.65, 0.35, 1.0), clamp(swell.y + 0.5, 0.0, 1.0)));
+        block_color.rgb += sparkle * sparkle_color * direct_light_color * visible_sky * (1.0 - rainStrength);
 
-            block_color.a = sqrt(block_color.a);
-        #else
-            #if WATER_TEXTURE == 1
-                block_color = texture2D(gtexture, texcoord);
-                float water_texture = luma(block_color.rgb);
-            #else
-                float water_texture = 1.0;
-            #endif
-
-            real_light = omni_light +
-                (direct_light_strength * visible_sky * direct_light_color) * (1.0 - rainStrength * 0.75) +
-                candle_color;
-
-            // === AURORA WATER COLOR SYSTEM ===
-            // Depth-based color gradient: shallow = bright teal, deep = indigo-violet
-            float water_distance_raw;
-            if (isEyeInWater == 0) {
-                float wd = 2.0 * near * far / (far + near - (2.0 * gl_FragCoord.z - 1.0) * (far - near));
-                float ed = texture2D(depthtex1, gl_FragCoord.xy * vec2(pixel_size_x, pixel_size_y)).r;
-                ed = 2.0 * near * far / (far + near - (2.0 * ed - 1.0) * (far - near));
-                water_distance_raw = clamp((ed - wd) * 0.08, 0.0, 1.0);
-            } else {
-                water_distance_raw = 0.5;
-            }
-
-            // Aurora palette: shallow teal → deep indigo
-            vec3 shallow_color = vec3(0.06, 0.18, 0.28);  // Bright aurora teal
-            vec3 deep_color = vec3(0.05, 0.04, 0.18);      // Deep indigo-violet
-
-            // Time-of-day tinting
-            vec3 day_tint = vec3(0.04, 0.15, 0.25);        // Crystal clear blue
-            vec3 sunset_tint = vec3(0.12, 0.08, 0.18);      // Warm violet-amber
-            vec3 night_tint = vec3(0.02, 0.06, 0.14);       // Deep midnight aurora
-
-            vec3 time_tint = day_blend(sunset_tint, day_tint, night_tint);
-            vec3 aurora_water_color = mix(shallow_color, deep_color, water_distance_raw) + time_tint * 0.3;
-
-            #if WATER_COLOR_SOURCE == 0
-                block_color.rgb = water_texture * real_light * aurora_water_color;
-            #elif WATER_COLOR_SOURCE == 1
-                block_color.rgb = 0.3 * water_texture * real_light * tint_color.rgb;
-            #endif
-
-            block_color = vec4(refraction(fragposition, block_color.rgb, water_normal_base), 1.0);
-
-            // Subsurface scattering approximation - wave edges glow
-            float sss_factor = pow(max(1.0 + normal_dot_eye, 0.0), 3.0) * 0.08;
-            vec3 sss_color = day_blend(
-                vec3(0.3, 0.4, 0.6),   // Sunset: soft blue-violet glow
-                vec3(0.2, 0.5, 0.6),   // Day: teal edge glow
-                vec3(0.1, 0.2, 0.5)    // Night: subtle blue glow
-            );
-            block_color.rgb += sss_color * sss_factor * real_light * visible_sky;
-
-            #if WATER_TEXTURE == 1
-                water_texture += 0.25;
-                water_texture *= water_texture;
-                fresnel = clamp(fresnel * (water_texture), 0.0, 1.0);
-            #endif
-
-            // Enhanced Fresnel for more dramatic reflections
-            fresnel = mix(fresnel, pow(fresnel, 0.7), 0.4);
-
-            // Specular micro-highlights from wave crests
-            float wave_crest = max(water_normal_base.x * water_normal_base.y, 0.0);
-            float sparkle = pow(wave_crest, 8.0) * 1.0;
-            vec3 sparkle_color = day_blend(
-                vec3(0.7, 0.6, 0.5),   // Sunset: warm gold sparkle
-                vec3(0.8, 0.9, 1.0),   // Day: white-blue sparkle
-                vec3(0.3, 0.5, 0.8)    // Night: blue sparkle
-            );
-            block_color.rgb += sparkle * sparkle_color * direct_light_color * visible_sky * (1.0 - rainStrength);
-
-            // === Water Edge Foam ===
-            #ifdef WATER_FOAM
-            {
-                float foam_distance;
-                if (isEyeInWater == 0) {
-                    float wd = 2.0 * near * far / (far + near - (2.0 * gl_FragCoord.z - 1.0) * (far - near));
-                    float ed = texture2D(depthtex1, gl_FragCoord.xy * vec2(pixel_size_x, pixel_size_y)).r;
-                    ed = 2.0 * near * far / (far + near - (2.0 * ed - 1.0) * (far - near));
-                    foam_distance = ed - wd;
-                } else {
-                    foam_distance = 100.0; // No foam underwater
-                }
-
-                float foam_width = FOAM_WIDTH;
-                float foam_mask = smoothstep(foam_width, 0.0, foam_distance);
-
-                // Animated foam pattern using noise
-                vec2 foam_coord1 = worldposition.xz * 0.4 + vec2(frameTimeCounter * 0.03, frameTimeCounter * 0.02);
-                vec2 foam_coord2 = worldposition.xz * 0.7 - vec2(frameTimeCounter * 0.02, frameTimeCounter * 0.04);
-                float foam_noise1 = texture2D(noisetex, foam_coord1).r;
-                float foam_noise2 = texture2D(noisetex, foam_coord2).r;
-                float foam_pattern = foam_noise1 * 0.6 + foam_noise2 * 0.4;
-
-                // Foam gets denser closer to the edge
-                float foam_density = smoothstep(0.35, 0.7, foam_pattern + foam_mask * 0.4);
-                float foam_alpha = foam_mask * foam_density;
-
-                // Foam color - white with slight blue tint from sky
-                vec3 foam_color = vec3(0.9, 0.95, 1.0) * FOAM_BRIGHTNESS * real_light;
-
-                block_color.rgb = mix(block_color.rgb, foam_color, foam_alpha * 0.7);
-            }
-            #endif
-
-            block_color.rgb = water_shader(fragposition, surface_normal, block_color.rgb, sky_color_reflect, norm_reflect_water_vec, fresnel, visible_sky, dither, direct_light_color);
+        #ifdef WATER_FOAM
+            block_color.rgb = aw_shoreline(block_color.rgb, vertical_gap, real_light);
         #endif
 
+        block_color.rgb = aw_compose(block_color.rgb, fragposition, surface_normal, norm_reflect_water_vec, flat_reflect_water_vec, fresnel, visible_sky, dither, direct_light_color);
     } else {  // Otros translúcidos
         block_color = texture2D(gtexture, texcoord);
         float block_luma = luma(block_color.rgb);
@@ -342,10 +257,10 @@ void main() {
         #if defined SHADOW_CASTING && !defined NETHER
             #if defined COLORED_SHADOW
                 vec3 shadow_c = get_colored_shadow(shadow_pos, dither);
-                shadow_c = mix(shadow_c, vec3(1.0), shadow_diffuse);
+                shadow_c = mix(shadow_c, vec3(SHADOW_FAR_LEVEL), shadow_diffuse);
             #else
                 vec3 shadow_c = get_shadow(shadow_pos, dither);
-                shadow_c = mix(shadow_c, vec3(1.0), shadow_diffuse);
+                shadow_c = mix(shadow_c, vec3(SHADOW_FAR_LEVEL), shadow_diffuse);
             #endif
         #else
             float shadow_c = abs((light_mix * 2.0) - 1.0);
@@ -355,7 +270,7 @@ void main() {
             (direct_light_strength * shadow_c * direct_light_color) * (1.0 - rainStrength * 0.75) +
             candle_color;
 
-        block_color.rgb *= mix(real_light, vec3(1.0), nightVision * .125);
+        block_color.rgb *= mix(real_light, max(real_light, vec3(NV_LIGHT_FLOOR)), nightVision);
 
         if(block_type > 1.5) {  // Glass
             // Keep the transmission colour before reflections mix sky and
@@ -368,7 +283,7 @@ void main() {
             } else {
                 sat = 3.0;
             }
-            block_color = cristal_shader(fragposition, water_normal, saturate_v4(block_color, sat), sky_color_reflect, fresnel, visible_sky, dither, direct_light_color);
+            block_color = cristal_shader(fragposition, water_normal_o, saturate_v4(block_color, sat), sky_color_reflect, fresnel, visible_sky, dither, direct_light_color);
 
             #if defined STAINED_GLASS_LIGHT && !defined NETHER && !defined THE_END
                 // Project the real sun position, rather than comparing view
@@ -409,5 +324,6 @@ void main() {
     #endif
 
     #include "/src/finalcolor.glsl"
+
     #include "/src/writebuffers.glsl"
 }

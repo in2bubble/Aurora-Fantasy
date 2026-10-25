@@ -111,16 +111,201 @@ varying vec3 direct_light_strength;
 #define FRAGMENT
 #include "/lib/downscale.glsl"
 
+#if defined CLOUD_COMPOSITE || defined CLOUD_PASS
+    // Reduced-resolution cloud buffer (CLOUD_PASS output): premultiplied cloud
+    // colour in rgb, cloud opacity in a. A negative a marks a texel that was
+    // not sky, so it carries no cloud data.
+    uniform sampler2D colortex10;
+
+    // Bilinear fetch on texel centres (independent of the buffer's filter
+    // mode) that ignores non-sky texels and renormalises over the valid ones.
+    // Returns a < 0 when no valid texel is in the footprint.
+    vec4 cloud_buffer_fetch(vec2 uv) {
+        vec2 buffer_size = max(viewSize * CLOUD_RES, vec2(1.0));
+        vec2 texel = uv * buffer_size - 0.5;
+        vec2 base = floor(texel);
+        vec2 f = texel - base;
+        vec2 lo = vec2(0.5) / buffer_size;
+        vec2 hi = vec2(1.0) - lo;
+        vec2 uv00 = clamp((base + 0.5) / buffer_size, lo, hi);
+        vec2 uv11 = clamp((base + 1.5) / buffer_size, lo, hi);
+        vec4 c00 = textureLod(colortex10, vec2(uv00.x, uv00.y), 0.0);
+        vec4 c10 = textureLod(colortex10, vec2(uv11.x, uv00.y), 0.0);
+        vec4 c01 = textureLod(colortex10, vec2(uv00.x, uv11.y), 0.0);
+        vec4 c11 = textureLod(colortex10, vec2(uv11.x, uv11.y), 0.0);
+
+        float w00 = (1.0 - f.x) * (1.0 - f.y) * step(-0.5, c00.a);
+        float w10 = f.x * (1.0 - f.y) * step(-0.5, c10.a);
+        float w01 = (1.0 - f.x) * f.y * step(-0.5, c01.a);
+        float w11 = f.x * f.y * step(-0.5, c11.a);
+        float w_sum = w00 + w10 + w01 + w11;
+        if (w_sum < 0.0001) {
+            return vec4(0.0, 0.0, 0.0, -1.0);
+        }
+        return (c00 * w00 + c10 * w10 + c01 * w01 + c11 * w11) / w_sum;
+    }
+#endif
+
+#ifdef CLOUD_PASS
+    uniform mat4 gbufferPreviousModelView;
+    uniform mat4 gbufferPreviousProjection;
+#endif
+
+#if defined AO_HALF_RES && !defined AO_PASS
+    // Half-resolution AO (world0/deferred1): r is the occlusion, g the linear
+    // depth it was computed at (negative where it was not computed).
+    uniform sampler2D colortex15;
+
+    // The four nearest texels, weighted by position and by depth similarity
+    // so that occlusion stays on the surface it belongs to at silhouettes.
+    float ao_buffer_fetch(vec2 uv, float center_depth) {
+        vec2 buffer_size = max(floor(viewSize * 0.5), vec2(1.0));
+        vec2 texel = uv * buffer_size - 0.5;
+        vec2 base = floor(texel);
+        vec2 f = texel - base;
+        float depth_scale = max(center_depth * 0.03, 0.00005);
+
+        float ao = 0.0;
+        float w_sum = 0.0;
+        for (int i = 0; i < 4; i++) {
+            vec2 offset = vec2(float(i & 1), float(i >> 1));
+            vec2 s = texelFetch(colortex15, ivec2(clamp(base + offset, vec2(0.0), buffer_size - 1.0)), 0).rg;
+            vec2 bilinear = mix(1.0 - f, f, offset);
+            float w = bilinear.x * bilinear.y * exp(-abs(s.g - center_depth) / depth_scale) * step(0.0, s.g);
+            ao += s.r * w;
+            w_sum += w;
+        }
+        // No texel of this surface nearby (thin features): unoccluded.
+        return w_sum > 0.001 ? ao / w_sum : 1.0;
+    }
+#endif
+
 // MAIN FUNCTION ------------------
 
+#ifdef AO_PASS
+// Half-resolution ambient occlusion, upsampled by world0/deferred2.
+void main() {
+    vec2 ao_out = vec2(1.0, -1.0);
+    #ifdef AO_HALF_RES
+        float linear_d = ld(textureLod(depthtex0, texcoord * RENDER_SCALE, 0.0).r);
+        // Same attenuation as deferred2: past it the AO term is under 1%.
+        float ao_att =
+            pow(clamp(linear_d * 1.6, 0.0, 1.0), mix(fog_density_coeff, 0.2, rainStrength));
+        if (ao_att < 0.99) {
+            #if AA_TYPE > 0
+                float dither = shifted_semiblue(gl_FragCoord.xy);
+            #else
+                float dither = semiblue(gl_FragCoord.xy);
+            #endif
+            ao_out = vec2(dbao(dither), linear_d);
+        }
+    #endif
+    /* RENDERTARGETS: 15 */
+    gl_FragData[0] = vec4(ao_out, 0.0, 1.0);
+}
+#elif defined CLOUD_PASS
+bool cloud_sky_at(vec2 uv) {
+    float sample_depth = textureLod(depthtex0, uv * RENDER_SCALE, 0.0).r;
+    bool sky = ld(sample_depth) > 0.9999;
+    #if defined DISTANT_RENDER_MOD && defined DISTANT_HORIZONS
+        sky = sky && ld_dh(textureLod(dhDepthTex0, uv * RENDER_SCALE, 0.0).r) > 0.9999;
+    #endif
+    return sky;
+}
+
+// Reduced-resolution volumetric cloud march. Only sky pixels do any work.
+void main() {
+    // Negative alpha = not sky; the history and the composite skip such texels.
+    vec4 cloud_out = vec4(0.0, 0.0, 0.0, -1.0);
+
+    #if (V_CLOUDS > 0 && !defined UNKNOWN_DIM) && !defined NO_CLOUDY_SKY && !defined THE_END
+        // A texel also counts as sky when a direct neighbour is, so the cloud
+        // data extends one texel under the terrain silhouette. Without this the
+        // full-resolution sky pixels along the edge find no cloud texels and
+        // show up as a thin cloud-free outline.
+        vec2 texel_step = vec2(1.0) / max(viewSize * CLOUD_RES, vec2(1.0));
+        vec2 sky_uv = texcoord;
+
+        // Clouds are not drawn at night, so skip the depth reads and the march
+        // altogether and leave every texel marked "no cloud data".
+        bool clouds_visible = day_blend_float(1.0, 1.0, 0.0) >= 0.004;
+        bool is_sky = clouds_visible && cloud_sky_at(texcoord);
+        if (clouds_visible && !is_sky) {
+            vec2 neighbour_uv = texcoord + vec2(texel_step.x, 0.0);
+            if (cloud_sky_at(neighbour_uv)) { is_sky = true; sky_uv = neighbour_uv; }
+            if (!is_sky) {
+                neighbour_uv = texcoord - vec2(texel_step.x, 0.0);
+                if (cloud_sky_at(neighbour_uv)) { is_sky = true; sky_uv = neighbour_uv; }
+            }
+            if (!is_sky) {
+                neighbour_uv = texcoord + vec2(0.0, texel_step.y);
+                if (cloud_sky_at(neighbour_uv)) { is_sky = true; sky_uv = neighbour_uv; }
+            }
+            if (!is_sky) {
+                neighbour_uv = texcoord - vec2(0.0, texel_step.y);
+                if (cloud_sky_at(neighbour_uv)) { is_sky = true; sky_uv = neighbour_uv; }
+            }
+        }
+
+        if (is_sky) {
+            #if AA_TYPE > 0
+                float dither = shifted_semiblue(gl_FragCoord.xy);
+            #else
+                float dither = semiblue(gl_FragCoord.xy);
+            #endif
+
+            vec4 world_pos = gbufferModelViewInverse * gbufferProjectionInverse * (vec4(texcoord, 1.0, 1.0) * 2.0 - 1.0);
+            vec3 view_vector = normalize(world_pos.xyz);
+
+            // The target is smaller than the screen, so derive the view ray
+            // from the pass UV instead of gl_FragCoord.
+            vec4 fragpos = gbufferProjectionInverse * (vec4(texcoord, gl_FragCoord.z, 1.0) * 2.0 - 1.0);
+            vec3 nfragpos = normalize(fragpos.xyz);
+            float sun_influence = dot(nfragpos, normalize(sunPosition));
+            float normalized_sun_influence = smoothstep(-1.0, 1.0, sun_influence);
+            float bright = pow(normalized_sun_influence, day_blend_float(1.0, 0.0, 1.5));
+            bright *= day_blend_float(1.0, 1.0, 0.0);
+
+            // Tint reference comes from an actual sky pixel, never terrain.
+            vec3 sky_reference = textureLod(colortex1, sky_uv * RENDER_SCALE, 0).rgb;
+            vec4 cloud = get_cloud_layers(view_vector, sky_reference, bright, dither, cameraPosition, CLOUD_STEPS_AVG, umbral, cloud_color, dark_cloud_color, dynamicValue);
+            cloud_out = clamp(vec4(cloud.rgb, 1.0 - cloud.a), vec4(0.0), vec4(vec3(50.0), 1.0));
+
+            // Temporal accumulation. The march is dithered per frame, so
+            // blending in the previous result (reprojected by view direction;
+            // clouds are effectively at infinity) averages the noise out and
+            // lets the march run with fewer samples.
+            vec3 previous_view_dir = mat3(gbufferPreviousModelView) * view_vector;
+            vec4 previous_clip = gbufferPreviousProjection * vec4(previous_view_dir, 0.0);
+            if (previous_clip.w > 0.0001) {
+                vec2 previous_uv = previous_clip.xy / previous_clip.w * 0.5 + 0.5;
+                if (all(greaterThan(previous_uv, vec2(0.0))) && all(lessThan(previous_uv, vec2(1.0)))) {
+                    vec4 history = cloud_buffer_fetch(previous_uv);
+                    if (history.a >= 0.0) {
+                        // History may only stay within the range the current
+                        // sample plausibly allows, so a sudden weather or
+                        // time-of-day change cannot leave a long trail.
+                        vec4 history_range = vec4(vec3(0.25) + cloud_out.rgb * 0.5, 0.35);
+                        history = clamp(history, cloud_out - history_range, cloud_out + history_range);
+                        cloud_out = mix(history, cloud_out, 0.22);
+                    }
+                }
+            }
+        }
+    #endif
+
+    /* RENDERTARGETS: 10 */
+    gl_FragData[0] = cloud_out;
+}
+#else
 void main() {
     if(fragment_cull()) discard;
-    vec4 block_color = texture2DLod(colortex1, texcoord * RENDER_SCALE, 0);
-    float d = texture2DLod(depthtex0, texcoord * RENDER_SCALE, 0).r;
+    vec4 block_color = textureLod(colortex1, texcoord * RENDER_SCALE, 0);
+    float d = textureLod(depthtex0, texcoord * RENDER_SCALE, 0).r;
     float linear_d = ld(d);
 
     #if defined DISTANT_RENDER_MOD && defined DISTANT_HORIZONS
-        float dh_d = texture2DLod(dhDepthTex0, texcoord * RENDER_SCALE, 0).r;
+        float dh_d = textureLod(dhDepthTex0, texcoord * RENDER_SCALE, 0).r;
         float linear_dh_d = ld_dh(dh_d);
         bool is_sky = linear_d > 0.9999 && linear_dh_d > 0.9999;
     #else
@@ -133,11 +318,7 @@ void main() {
 
     #if AO == 1 || (V_CLOUDS > 0 && !defined UNKNOWN_DIM)
         #if AA_TYPE > 0
-            #if MC_VERSION >= 11300
                 float dither = shifted_semiblue(gl_FragCoord.xy);
-            #else
-                float dither = shifted_dither13(gl_FragCoord.xy);
-            #endif
         #else
             float dither = semiblue(gl_FragCoord.xy);
         #endif
@@ -172,6 +353,15 @@ void main() {
                 #ifdef END_CLOUDS
                     block_color.rgb = get_end_cloud(view_vector, block_color.rgb, bright, dither, cameraPosition, CLOUD_STEPS_AVG);
                 #endif
+            #elif defined CLOUD_COMPOSITE
+                #if VOL_LIGHT == 0
+                    block_color.rgb *= clamp(bright + ((dither - .5) * .1), 0.0, 1.0) * .3 + 1.0;
+                #endif
+                vec4 cloud = cloud_buffer_fetch(texcoord);
+                // No valid cloud texel nearby: leave the sky untouched.
+                if (cloud.a >= 0.0) {
+                    block_color.rgb = block_color.rgb * (1.0 - cloud.a) + cloud.rgb;
+                }
             #else
                 block_color.rgb = get_cloud(view_vector, block_color.rgb, bright, dither, cameraPosition, CLOUD_STEPS_AVG, umbral, cloud_color, dark_cloud_color, dynamicValue);
             #endif
@@ -199,17 +389,22 @@ void main() {
     #if AO == 1
         // AO distance attenuation
         #if defined NETHER
-            if(NETHER_FOG_DISTANCE == 0) {
-                linear_d = sqrt(linear_d);
-            } else {
-                float screen_distance = 2.0 * near * far / (far + near - (2.0 * d - 1.0) * (far - near));
-                linear_d = screen_distance / NETHER_SIGHT;
-            }
+            linear_d = sqrt(linear_d);
         #endif
         float ao_att =
             pow(clamp(linear_d * 1.6, 0.0, 1.0), mix(fog_density_coeff, 0.2, rainStrength));
 
-        float final_ao = mix(dbao(dither), 1.0, ao_att);
+        // Beyond this attenuation the AO term is under 1% of the result (and
+        // exactly zero for sky), so the depth-sampling kernel is skipped.
+        float ao_value = 1.0;
+        if (ao_att < 0.99) {
+            #ifdef AO_HALF_RES
+                ao_value = ao_buffer_fetch(texcoord, ld(d));
+            #else
+                ao_value = dbao(dither);
+            #endif
+        }
+        float final_ao = mix(ao_value, 1.0, ao_att);
         block_color.rgb *= final_ao;
     #endif
 
@@ -236,3 +431,4 @@ void main() {
     gl_FragData[0] = vec4(block_color.rgb, d);
     gl_FragData[1] = block_color;
 }
+#endif

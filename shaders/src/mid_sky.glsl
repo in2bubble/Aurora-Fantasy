@@ -1,4 +1,3 @@
-#if COLOR_SCHEME == 8
 vec3 mid_sky_color_rgb = day_blend(
         saturate(MID_SUNSET_COLOR, day_blend_float_lgcy(1.0, 1.0, 0.333)) * day_blend(vec3(1.0), vec3(1.0), vec3(1.6, 1.6, 1.5) * 1.25),
         MID_DAY_COLOR,
@@ -12,20 +11,6 @@ vec3 mid_sky_color_rgb = day_blend(
     );
 
     mid_sky_color = rgb_to_xyz(mid_sky_color_rgb);
-#else
-vec3 mid_sky_color_rgb = day_blend(
-        MID_SUNSET_COLOR,
-        MID_DAY_COLOR,
-        MID_NIGHT_COLOR
-    );
-
-    mid_sky_color_rgb = mix(
-        mid_sky_color_rgb,
-        HORIZON_SKY_RAIN_COLOR * luma(mid_sky_color_rgb * 1.25),
-        rainStrength
-    );
-
-#endif
 
 float rainy_night_mid = rainStrength * day_blend_float(0.0, 0.0, 1.0);
 vec3 rainy_night_mid_floor = vec3(0.040, 0.060, 0.090);

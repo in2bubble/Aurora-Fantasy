@@ -1,4 +1,4 @@
-#version 120
+#version 330 compatibility
 /* Aurora Fantasy - deferred.fsh
 Render: Ambient occlusion, volumetric clouds
 

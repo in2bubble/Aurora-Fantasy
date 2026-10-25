@@ -167,7 +167,9 @@ int block_type = int(round(block_type_f));
 
 vec3 computeRealLight(vec3 omni, vec3 directColor, float directStrength, vec3 shadow, vec3 material, vec3 candle) {
     // Soft fantasy shadows: prevent pure black by adding ambient floor
-    vec3 soft_shadow = max(shadow, vec3(0.35));
+    // Distant land is always brighter than shadowed nearby ground; a
+    // slightly higher floor keeps the two from reading as different worlds.
+    vec3 soft_shadow = max(shadow, vec3(0.42));
     return omni + soft_shadow * directColor * (directStrength + material) * (1.0 - (rainStrength * 0.75)) + candle;
 }
 
@@ -231,9 +233,6 @@ void main() {
 
     vec3 final_candle_color = candle_color;
 
-    #ifdef GBUFFER_WEATHER
-        block_color.a *= .5;
-    #endif
 
     #if defined GBUFFER_ENTITIES
         // Thunderbolt render
@@ -249,13 +248,22 @@ void main() {
     #endif
 
     #if defined SHADOW_CASTING && !defined NETHER
-        #if defined COLORED_SHADOW
-            vec3 shadow_c = get_colored_shadow(shadow_pos, dither);
-            shadow_c = mix(shadow_c, vec3(1.0), shadow_diffuse);
-        #else
-            vec3 shadow_c = get_shadow(shadow_pos, dither);
-            shadow_c = mix(shadow_c, vec3(1.0), shadow_diffuse);
-        #endif
+        // The shadow only scales the direct light. A surface turned away from
+        // the sun (or moon) gets none: direct_light_strength is 0 there and
+        // so is the material gloss, which tests the same normal against the
+        // same light. Past the edge of the shadow map shadow_diffuse is 1 and
+        // the shadow is replaced by full light. Either way the lookups
+        // (the costliest part of the shadows on screen) would not change the
+        // result, so they are skipped.
+        vec3 shadow_c = vec3(SHADOW_FAR_LEVEL);
+        if (direct_light_strength > 0.0 && shadow_diffuse < 1.0) {
+            #if defined COLORED_SHADOW
+                shadow_c = get_colored_shadow(shadow_pos, dither);
+            #else
+                shadow_c = get_shadow(shadow_pos, dither);
+            #endif
+            shadow_c = mix(shadow_c, vec3(SHADOW_FAR_LEVEL), shadow_diffuse);
+        }
     #else
         vec3 shadow_c = vec3(abs((light_mix * 2.0) - 1.0));
     #endif
@@ -296,8 +304,8 @@ void main() {
         }
         #endif
 
-        block_color.rgb *= mix(real_light, vec3(1.0), nightVision * 0.125);
-        block_color.rgb *= mix(vec3(1.0, 1.0, 1.0), vec3(NV_COLOR_R, NV_COLOR_G, NV_COLOR_B), nightVision);
+        block_color.rgb *= mix(real_light, max(real_light, vec3(NV_LIGHT_FLOOR)), nightVision);
+        block_color.rgb = mix(block_color.rgb, vec3(luma(block_color.rgb)), nightVision * NV_DESATURATE);
         
         #if defined GBUFFER_TERRAIN || defined GBUFFER_TEXTURED || defined GBUFFER_ENTITIES
             #include "/lib/emissive_materials.glsl"
@@ -308,10 +316,14 @@ void main() {
         #if defined FANTASY_LIFE_SYSTEM && defined FANTASY_NIGHT_FLORA && defined GBUFFER_TERRAIN && !defined NETHER && !defined THE_END
         {
             float plantType = round(fantasy_plant_f);
-            if (plantType > 0.5) {
-                float nightAmount = day_blend_float(0.0, 0.0, 1.0)
-                    * (1.0 - rainStrength * 0.45)
-                    * (1.0 - nightVision * 0.75);
+            float nightAmount = day_blend_float(0.0, 0.0, 1.0)
+                * (1.0 - rainStrength * 0.45)
+                * (1.0 - nightVision * 0.75);
+            // Every contribution below is scaled by nightAmount (and the
+            // habitat output is only read at night), so by day this block is
+            // skipped. The threshold sits below the smallest value the
+            // night-time consumers can see.
+            if (plantType > 0.5 && nightAmount > 0.001) {
                 vec3 absolutePlantPos = position.xyz + cameraPosition;
                 vec3 plantCell = floor(absolutePlantPos * 0.5);
                 float plantPhase = fantasy_life_hash13(
@@ -388,6 +400,11 @@ void main() {
                     float grassVisit = fantasy_firefly_visit(
                         absolutePlantPos, frameTimeCounter);
                     float activeGrassVisit = perchSelector * grassVisit;
+                    // Every term below (glow, spark, release, habitat) is a
+                    // multiple of activeGrassVisit, so a blade whose perch is
+                    // not selected, or whose firefly is between visits (about
+                    // half the blades at any moment), adds exactly nothing.
+                    if (activeGrassVisit > 0.0) {
                     float grassPerch = activeGrassVisit
                         * (1.0 - plantRecovery);
                     float tipMask = fantasy_plant_tip_mask(
@@ -424,6 +441,7 @@ void main() {
                                 grassSparkMask * activeGrassVisit)
                                 * 0.72,
                             grassRelease));
+                    }
                 } else if (plantType >= 1.5) {
                     // Dynamic adaptive canopy lights in tree leaves (varied sizes & subtle breathing)
                     float leafDetail = smoothstep(0.045, 0.46, texelLuma);
@@ -582,9 +600,6 @@ void main() {
         #endif
     #endif
     
-    #ifdef GBUFFER_WEATHER
-        block_color = saturate_v4(block_color, 0.25);
-    #endif
 
     #if defined GBUFFER_ENTITIES
         if(entityId == 10101) {
@@ -597,9 +612,6 @@ void main() {
         }
     #endif
 
-    #if MC_VERSION < 11300 && defined GBUFFER_TEXTURED
-        block_color.rgb *= 1.5;
-    #endif
 
     #if defined GBUFFER_TEXTURED
         // Apply after material lighting: the native impact sprite must retain

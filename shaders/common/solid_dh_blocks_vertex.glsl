@@ -29,7 +29,7 @@ uniform int dhRenderDistance;
     uniform sampler2D lightmap;
 #endif
 
-#if defined IS_IRIS && defined THE_END && MC_VERSION >= 12109
+#if defined THE_END
     uniform float endFlashIntensity;
 #endif
 

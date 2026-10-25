@@ -64,7 +64,7 @@ uniform mat4 gbufferModelViewInverse;
     uniform vec3 cameraPosition;
 #endif
 
-#if defined IS_IRIS && defined THE_END && MC_VERSION >= 12109
+#if defined THE_END
     uniform float endFlashIntensity;
 #endif
 

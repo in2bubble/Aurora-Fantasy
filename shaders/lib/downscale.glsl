@@ -3,22 +3,15 @@
  / /___/ /  / / / _/
 /____/___/ /_/ /___/
 
-Aurora Fantasy 5.5.2 - downscale.glsl #include "/lib/downscale.glsl"
+Aurora Fantasy 5.6 - downscale.glsl #include "/lib/downscale.glsl"
 Downscale functions. - Funções de downscale.*/ 
 
 #define viewSize vec2(viewWidth, viewHeight)
 
-#if !defined PS1_LIKE
     void resize_vertex(inout vec4 glPosition) {
     }
-#else
-    void resize_vertex(inout vec4 glPosition) {
-        glPosition.xy *= RENDER_SCALE; 
-        glPosition.xy -= glPosition.w * (1 - RENDER_SCALE);
-    }
-#endif
 
-#if defined FRAGMENT && !defined PS1_LIKE
+#if defined FRAGMENT
     bool fragment_cull() {
         return false;
     }

@@ -115,7 +115,7 @@ void main() {
     float t = far - dhNearPlane;
     float inf = t * TRANSITION_DH_INF;
     float view_dist = length(position.xyz);
-    float d = texture2DLod(depthtex0, vec2(gl_FragCoord.x / viewWidth, gl_FragCoord.y / viewHeight), 0.0).r;
+    float d = textureLod(depthtex0, vec2(gl_FragCoord.x / viewWidth, gl_FragCoord.y / viewHeight), 0.0).r;
     float linear_d = ld(d);
 
     if(linear_d < 0.9999 || view_dist < dhNearPlane + inf) {
@@ -123,12 +123,9 @@ void main() {
         return;
     }
 
-    #ifdef VANILLA_WATER
-        vec3 water_normal_base = vec3(0.0, 0.0, 1.0);
-    #else
-        vec3 world_pos = position.xyz + cameraPosition;
-        vec3 water_normal_base = normal_waves_dh(world_pos.xzy);
-    #endif
+    vec3 world_pos = position.xyz + cameraPosition;
+    vec2 swell = vec2(0.0);
+    vec3 water_normal_base = aw_waves(world_pos.xz - world_pos.y * 0.2, length(fragposition), rainStrength, visible_sky, swell);
 
     vec3 surface_normal;
     if(block_type < DH_BLOCK_WATER + 0.5 && block_type > DH_BLOCK_WATER - 0.5) {  // Water
@@ -153,85 +150,22 @@ void main() {
     sky_color_reflect = xyz_to_rgb(sky_color_reflect);
 
     #if !defined NETHER && !defined THE_END
-        #if (COLOR_SCHEME == 8 || COLOR_SCHEME == 11) && defined AURORA_REFLECTIONS
+        #ifdef AURORA_REFLECTIONS
             vec3 worldReflectDir = normalize((gbufferModelViewInverse * vec4(reflect_water_vec, 0.0)).xyz);
             vec3 auroraReflect = getAurora(worldReflectDir, sunPosition);
             sky_color_reflect += auroraReflect;
         #endif
     #endif
 
-    #if !defined VANILLA_WATER && WATER_TEXTURE == 1
-        vec4 block_color = vec4(0.1);
-        // Synthetic water texture
-        vec3 synth_pos = (position.xyz + cameraPosition) * 8.0;
-        synth_pos = floor(synth_pos + 0.01);
-        float noise = hash13(synth_pos);
-        noise *= noise;
-        noise *= noise;
-        noise *= noise;
-        float synth_noise = (noise * 0.3) + 0.5;
-        block_color.rgb += vec3(synth_noise);
-    #elif defined VANILLA_WATER
-        // Synthetic water texture
-        vec3 synth_pos = (position.xyz + cameraPosition) * 8.0;
-        synth_pos = floor(synth_pos + 0.01);
-        float noise = hash13(synth_pos);
-        noise *= noise;
-        noise *= noise;
-        float synth_noise = (noise * 0.227) + 0.773;
-        vec4 block_color = vec4(vec3(synth_noise), tint_color.a);
-    #else
         vec4 block_color;
-    #endif
 
     if(block_type < DH_BLOCK_WATER + 0.5 && block_type > DH_BLOCK_WATER - 0.5) {  // Water
-    #ifdef VANILLA_WATER
-        float shadow_c = abs((light_mix * 2.0) - 1.0);
-
-        float fresnel_tex = luma(block_color.rgb);
-
-        real_light = omni_light +
-            (direct_light_strength * shadow_c * direct_light_color) * (1.0 - rainStrength * 0.75) +
-            candle_color;
-
-        real_light *= (fresnel_tex * 2.0) - 0.25;
-
-        block_color.rgb *= mix(real_light, vec3(1.0), nightVision * .125) * tint_color.rgb;
-
-        block_color.rgb = water_shader_dh(fragposition, surface_normal, block_color.rgb, sky_color_reflect, norm_reflect_water_vec, fresnel, visible_sky, dither, direct_light_color);
-
-        block_color.a = sqrt(block_color.a);
-    #else
-        #if WATER_TEXTURE == 1
-            float water_texture = luma(block_color.rgb);
-        #else
-            float water_texture = 1.0;
-        #endif
-
             real_light = omni_light +
                 (direct_light_strength * visible_sky * direct_light_color) * (1.0 - rainStrength * 0.75) +
                 candle_color;
 
-            // === AURORA WATER COLOR SYSTEM (DH) ===
-            float water_dist_approx = clamp(view_dist * 0.005, 0.0, 1.0);
-
-            vec3 shallow_color = vec3(0.06, 0.18, 0.28);
-            vec3 deep_color = vec3(0.05, 0.04, 0.18);
-
-            vec3 day_tint = vec3(0.04, 0.15, 0.25);
-            vec3 sunset_tint = vec3(0.12, 0.08, 0.18);
-            vec3 night_tint = vec3(0.02, 0.06, 0.14);
-
-            vec3 time_tint = day_blend(sunset_tint, day_tint, night_tint);
-            vec3 aurora_water_color = mix(shallow_color, deep_color, water_dist_approx) + time_tint * 0.3;
-
-        #if WATER_COLOR_SOURCE == 0
-                block_color.rgb = water_texture * real_light * aurora_water_color;
-        #elif WATER_COLOR_SOURCE == 1
-            block_color.rgb = 0.3 * water_texture * real_light * tint_color.rgb;
-        #endif
-
-            block_color = vec4(refraction(fragposition, block_color.rgb, water_normal_base), 1.0);
+            float vertical_gap;
+            block_color = vec4(dh_water_body(fragposition, water_normal_base, swell, real_light, vertical_gap), 1.0);
 
             // Subsurface scattering (simplified for DH)
             float normal_dot_eye_dh = dot(surface_normal, normalize(fragposition));
@@ -243,28 +177,31 @@ void main() {
             );
             block_color.rgb += sss_color * sss_factor * real_light * visible_sky;
 
-        #if WATER_TEXTURE == 1
-            fresnel = clamp(fresnel * (water_texture * water_texture + 0.5), 0.0, 1.0);
-        #endif
 
             fresnel = mix(fresnel, pow(fresnel, 0.7), 0.4);
 
+            // Crest sparkle, as on the water in front.
+            float sparkle = pow(max(water_normal_base.x * water_normal_base.y, 0.0), 8.0);
+            vec3 sparkle_color = day_blend(
+                vec3(0.7, 0.6, 0.5),
+                vec3(0.8, 0.9, 1.0),
+                mix(vec3(0.2, 0.8, 0.75), vec3(0.65, 0.35, 1.0), clamp(swell.y + 0.5, 0.0, 1.0)));
+            block_color.rgb += sparkle * sparkle_color * direct_light_color * visible_sky * (1.0 - rainStrength);
+
         block_color.rgb = water_shader_dh(fragposition, surface_normal, block_color.rgb, sky_color_reflect * day_blend_float(1.15, 1.15, 1.0), norm_reflect_water_vec, fresnel, visible_sky, dither, direct_light_color);
 
-        // ^ Water is now nearly identical to vanilla.
-    #endif
 
     } else {  // Otros translúcidos
 
         block_color = tint_color;
 
-        float shadow_c = abs((light_mix * 2.0) - 1.0);
+        float shadow_c = abs((light_mix * 2.0) - 1.0) * SHADOW_FAR_LEVEL;
 
         real_light = omni_light +
             (direct_light_strength * shadow_c * direct_light_color) * (1.0 - rainStrength * 0.75) +
             candle_color;
 
-        block_color.rgb *= mix(real_light, vec3(1.0), nightVision * .125);
+        block_color.rgb *= mix(real_light, max(real_light, vec3(NV_LIGHT_FLOOR)), nightVision);
     }
 
     #include "/src/finalcolor_dh.glsl"

@@ -43,14 +43,13 @@ void main() {
     tint_color = gl_Color;
     local_pos = gl_Vertex.xyz;
 
-    #ifndef CUSTOM_SKYFIX
         float C = 70.0; // Moon brightness
 
         sky_luma_correction = luma(day_blend(LIGHT_SUNSET_COLOR, LIGHT_DAY_COLOR, LIGHT_NIGHT_COLOR));
 
         float log_base = log(C + 1.0);
 
-        #if (VOL_LIGHT == 1 && !defined NETHER) || (VOL_LIGHT == 2 && defined SHADOW_CASTING && !defined NETHER)
+        #if (VOL_LIGHT == 2 && defined SHADOW_CASTING && !defined NETHER)
             float day_blend_val = 3.0;
             sky_luma_correction = day_blend_val * log(sky_luma_correction * C + 1.0) / log_base;
         #else
@@ -60,20 +59,8 @@ void main() {
 
         current_wetness = 1 - rainStrength;
 
-        #if COLOR_SCHEME == 12
-            cursed_sky = day_blend(vec3(2.0), vec3(1.0), vec3(4.0, 0.5, 0.5));
-            sky_luma_correction *= day_blend_float(0.5, 0.0, 1.0);
-        #endif
-
-        sky_luma_correction *= day_blend_float(SUN_MUL, SUN_MUL, MOON_MUL);
-    #else
-        sky_luma_correction = 1.0;
-        cursed_sky = vec3(1.0);
-        current_wetness = 1 - rainStrength;
-    #endif
 
 
-    // Older OptiFine releases require the legacy combined transform for sky geometry.
     gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
     resize_vertex(gl_Position);
 

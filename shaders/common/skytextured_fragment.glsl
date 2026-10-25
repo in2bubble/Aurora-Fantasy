@@ -53,28 +53,9 @@ void main() {
 
         vec4 block_color = vec4(0.0);
         
-        #ifndef CUSTOM_SKYFIX
             block_color.rgb *= sky_luma_correction * current_wetness;
-            #if COLOR_SCHEME == 11 && !defined SIMPLE_AUTOEXP
-                block_color.rgb *= day_blend_float(1.0, 1.5, sqrt(luma(block_color.rgb) * 0.5));
-            #elif COLOR_SCHEME == 11 && defined SIMPLE_AUTOEXP
-                block_color.rgb *= day_blend_float(1.0, 1.5, sqrt(luma(block_color.rgb) * 3));
-            #else
                 block_color.rgb *= day_blend(block_color.rgb, block_color.rgb, sqrt(block_color.rgb));
-            #endif
-
-            #if COLOR_SCHEME == 11 && defined SIMPLE_AUTOEXP
-                block_color.rgb = pow(block_color.rgb, vec3(ASTRO_POWER * day_blend_float(1.0, 1.0, 0.6)));
-            #else
-                block_color.rgb = pow(block_color.rgb, vec3(ASTRO_POWER));
-            #endif
             
-            #if COLOR_SCHEME == 12
-                block_color.rgb *= cursed_sky;
-            #endif
-        #else
-            block_color.rgb = saturate(block_color.rgb, day_blend_float(0.75, 1.0, 0.5)) * day_blend_float(0.5, 1.0, 0.15);
-        #endif
     #endif
 
     #include "/src/writebuffers.glsl"

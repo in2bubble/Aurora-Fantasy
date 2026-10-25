@@ -4,13 +4,6 @@ Tonemap functions.
 in2bubble - Based on MakeUp by KDXavier - GNU Lesser General Public License v3.0
 */
 
-vec3 custom_sigmoid(vec3 color) {
-    color = 1.4 * color;
-    color = color / pow(pow(color, vec3(2.5)) + 1.0, vec3(0.4));
-
-    return pow(color, vec3(1.15));
-}
-
 vec3 custom_sigmoid_alt(vec3 color) {
     color = 1.4 * color;
     color = color / pow(pow(color, vec3(2.5)) + 1.0, vec3(0.4));
@@ -49,9 +42,5 @@ vec3 ACESFilm(vec3 x, float outputWhitePoint) {
     vec3 mapped = (x * (a * x + b)) / (x * (c * x + d) + e);
     mapped = mapped * (1.0 + mapped / (outputWhitePoint * outputWhitePoint));
     
-    #ifdef HDR
-        return mapped;
-    #else
         return clamp(mapped, 0.0, 1.0);
-    #endif
 }

@@ -1,4 +1,4 @@
-// Aurora Fantasy 5.5.2 - Prepare_fragment.glsl
+// Aurora Fantasy 5.6 - Prepare_fragment.glsl
 // Sky colors.
 
 #include "/lib/config.glsl"
@@ -76,12 +76,10 @@ void main() {
 
         // Aurora in fog texture for DH terrain blending
         #ifdef DISTANT_RENDER_MOD
-            #if COLOR_SCHEME == 8 || COLOR_SCHEME == 11
             {
                 vec3 aurora_viewDir = normalize((gbufferModelViewInverse * vec4(nfragpos, 0.0)).xyz);
                 block_color += getAurora(aurora_viewDir, sunPosition);
             }
-            #endif
         #endif
     #endif
     #include "/src/writebuffers.glsl"

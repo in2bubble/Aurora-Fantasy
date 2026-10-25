@@ -123,8 +123,16 @@ Volumetric light - MakeUp implementation
                             0.001);
                         float transmission = mix(0.52, 0.86,
                             clamp(1.0 - transmission_sample.a, 0.0, 1.0));
+                        // Shafts end STAINED_GLASS_REACH blocks behind the pane.
+                        float shaft_reach_depth = STAINED_GLASS_REACH
+                            * 0.1 * abs(shadowProjection[2][2]);
+                        float shaft_reach = 0.5 * (
+                            vol_shadow_sample(shadowtex0, vec3(shadow_pos.xy,
+                                shadow_pos.z - 0.001 - shaft_reach_depth))
+                            + vol_shadow_sample(shadowtex0, vec3(shadow_pos.xy,
+                                shadow_pos.z - 0.001 - shaft_reach_depth * 0.6)));
                         stained_volume += mix(vec3(0.08), glass_tint, 0.92)
-                            * transmission;
+                            * transmission * shaft_reach;
                         continue;
                     }
                     #endif
@@ -150,36 +158,5 @@ Volumetric light - MakeUp implementation
         }
         
     #endif
-
-#elif VOL_LIGHT == 1
-
-    float ss_godrays(float dither) {
-        if(fragment_cull() || any(greaterThan(texcoord, vec2(RENDER_SCALE))) || any(lessThan(texcoord, vec2(0.0)))) {
-            return 0.0;
-        }
-
-        float light = 0.0;
-        float comp = 1.0 - (near / (far * far));
-
-        vec2 ray_step = vec2(lightpos - texcoord) * 0.2;
-        vec2 dither2d = texcoord + (ray_step * dither);
-
-        float depth;
-
-        for (int i = 0; i < CHEAP_GODRAY_SAMPLES; i++) {
-            if (any(greaterThan(dither2d, vec2(RENDER_SCALE))) || any(lessThan(dither2d, vec2(0.0)))) {
-                break; 
-            }
-            depth = texture2D(depthtex1, dither2d).x;
-            dither2d += ray_step;
-            light += step(comp, depth);
-        }
-
-        #ifndef THE_END
-            return light / float(CHEAP_GODRAY_SAMPLES) * 1.25;
-        #else
-            return light / float(CHEAP_GODRAY_SAMPLES);
-        #endif
-    }
 
 #endif

@@ -57,11 +57,11 @@ varying vec2 texcoord;
 
 void main() {
     if (fragment_cull()) discard;
-    vec4 block_color = texture2DLod(colortex1, texcoord, 0);
+    vec4 block_color = textureLod(colortex1, texcoord, 0);
 
     #if defined MOTION_BLUR
         // Retrojection of previous frame
-        float z_depth = texture2DLod(depthtex1, texcoord, 0).r;
+        float z_depth = textureLod(depthtex1, texcoord, 0).r;
         vec2 texcoord_past;
         vec3 curr_view_pos;
         vec3 curr_feet_player_pos;

@@ -11,7 +11,7 @@ float dbao(float dither) {
     float n;
     float dither_x;
 
-    float d = texture2DLod(depthtex0, texcoord.xy * RENDER_SCALE, 0.0).r;
+    float d = textureLod(depthtex0, texcoord.xy * RENDER_SCALE, 0.0).r;
     float hand_check = d < 0.56 ? 1024.0 : 1.0;
     d = ld(d);
 
@@ -32,13 +32,13 @@ float dbao(float dither) {
         offset = vec2(cos(n), sin(n)) * dither_x * scale_factor;
 
         // Primary sample
-        sd = ld(texture2DLod(depthtex0, texcoord.xy * RENDER_SCALE + offset, 0.0).r);
+        sd = ld(textureLod(depthtex0, texcoord.xy * RENDER_SCALE + offset, 0.0).r);
         sample_d = (d - sd) * far_and_check;
         angle = clamp(0.5 - sample_d, 0.0, 1.0);
         dist = clamp(0.25 * sample_d - 1.0, 0.0, 1.0);
 
         // Opposite sample
-        sd = ld(texture2DLod(depthtex0, texcoord.xy * RENDER_SCALE - offset, 0.0).r);
+        sd = ld(textureLod(depthtex0, texcoord.xy * RENDER_SCALE - offset, 0.0).r);
         sample_d = (d - sd) * far_and_check;
         angle += clamp(0.5 - sample_d, 0.0, 1.0);
         dist += clamp(0.25 * sample_d - 1.0, 0.0, 1.0);
@@ -52,7 +52,7 @@ float dbao(float dither) {
         #else
             // Extreme retains the original third, cross-axis sample.
             vec2 cross_offset = vec2(-offset.y, offset.x) * 0.5;
-            sd = ld(texture2DLod(depthtex0, texcoord.xy * RENDER_SCALE + cross_offset, 0.0).r);
+            sd = ld(textureLod(depthtex0, texcoord.xy * RENDER_SCALE + cross_offset, 0.0).r);
             float cross_d = (d - sd) * far_and_check;
             float cross_ao = clamp(0.5 - cross_d, 0.0, 1.0) + clamp(0.25 * cross_d - 1.0, 0.0, 1.0);
 

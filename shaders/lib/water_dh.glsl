@@ -11,36 +11,25 @@ Water reflection and refraction related functions (dh).
 
             float reflection = 0.0;
 
-            #if  SUN_REFLECTION == 2
-                vec3 forward = normalize(mat3(gbufferModelViewInverse) * nastroPos);
-                vec3 nFragWorld = normalize(mat3(gbufferModelViewInverse) * nfragPos);
+            vec3 forward = normalize(mat3(gbufferModelViewInverse) * nastroPos);
+            vec3 nFragWorld = normalize(mat3(gbufferModelViewInverse) * nfragPos);
 
-                vec3 worldRef = vec3(0.0, 1.0, 0.0);
-                if (abs(dot(forward, worldRef)) > 0.99) worldRef = vec3(0.0, 0.0, 1.0);
+            vec3 worldRef = vec3(0.0, 1.0, 0.0);
+            if (abs(dot(forward, worldRef)) > 0.99) worldRef = vec3(0.0, 0.0, 1.0);
 
-                vec3 rightBase = normalize(cross(worldRef, forward));
-                vec3 upBase = cross(forward, rightBase);
+            vec3 rightBase = normalize(cross(worldRef, forward));
+            vec3 upBase = cross(forward, rightBase);
 
-                float rawX = dot(nFragWorld, rightBase);
-                float rawY = dot(nFragWorld, upBase);
+            float rawX = dot(nFragWorld, rightBase);
+            float rawY = dot(nFragWorld, upBase);
 
-                float angle = sunPathRotation * 0.01745329; 
-                float s = sin(angle);
-                float c = cos(angle);
-                
-                // Rotation
-                float dotX = rawX * c - rawY * s;
-                float dotY = rawX * s + rawY * c;
-                
-                float square_shape = max(abs(dotX), abs(dotY));
-                float size = 1.08 - smoothstep1;
-                float frontal_mask = step(0.0, dot(nFragWorld, forward));
-                
-                reflection = smoothstep(size + 0.01, size, square_shape) * frontal_mask;
-            #else
-                float astro_vector = max(dot(nfragPos, nastroPos), 0.0);
-                reflection = smoothstep(smoothstep1, 1.0, astro_vector);
-            #endif
+            // A round glint with a soft rim, like the sun itself. It used to be
+            // a rotated square, which showed up as a diamond on glass.
+            float disc = length(vec2(rawX, rawY));
+            float size = 1.08 - smoothstep1;
+            float frontal_mask = step(0.0, dot(nFragWorld, forward));
+
+            reflection = smoothstep(size, size * 0.6, disc) * frontal_mask;
 
             return clamp(
                 (reflection - 0.165) *
@@ -50,64 +39,78 @@ Water reflection and refraction related functions (dh).
     #endif
 #endif
 
-vec3 normal_waves_dh(vec3 pos) {
-    float speed = frameTimeCounter * 0.04;
-    vec2 wave_1 =
-        texture2D(noisetex, ((pos.xy - pos.z * 0.2) * 0.1) + vec2(speed, speed)).rg;
-    wave_1 = wave_1 - .5;
-    wave_1 *= 0.66;
-    vec2 wave_2 =
-        texture2D(noisetex, ((pos.xy - pos.z * 0.2) * 0.03125) - speed).rg;
-    wave_2 = wave_2 - .5;
-    vec2 wave_3 =
-        texture2D(noisetex, ((pos.xy - pos.z * 0.2) * 0.125) + vec2(speed, -speed)).rg;
-    wave_3 = wave_3 - .5;
-    wave_3 *= 1.2;
+// Water of the distant levels, in the look of the water in front of them
+// (lib/water_aurora.glsl): the same waves, the same palette graded by depth,
+// the same light-in-water absorption. The depth behind the surface is read
+// from the Distant Horizons depth buffer.
+#include "/lib/water_waves.glsl"
 
-    vec2 partial_wave = wave_1 + wave_2 + wave_3;
-    vec3 final_wave = vec3(partial_wave, WATER_TURBULENCE - (rainStrength * 0.5 * WATER_TURBULENCE * visible_sky));
-
-    return normalize(final_wave);
-}
-
-vec3 refraction(vec3 fragpos, vec3 color, vec3 refraction) {
-    vec2 pos = gl_FragCoord.xy * vec2(pixel_size_x, pixel_size_y);
-
-    #if REFRACTION == 1
-        pos = pos + refraction.xy * (0.075 / (1.0 + length(fragpos) * 1.2));
-    #endif
-
-    float water_absortion;
-    if (isEyeInWater == 0) {
-        float water_distance =
-            2.0 * dhNearPlane * dhFarPlane / (dhFarPlane + dhNearPlane - (2.0 * gl_FragCoord.z - 1.0) * (dhFarPlane - dhNearPlane));
-
-        float earth_distance = texture2D(dhDepthTex1, pos.xy).r;
-        earth_distance =
-            2.0 * dhNearPlane * dhFarPlane / (dhFarPlane + dhNearPlane - (2.0 * earth_distance - 1.0) * (dhFarPlane - dhNearPlane));
-
-        water_absortion = (earth_distance - water_distance);
-        water_absortion *= water_absortion;
-        water_absortion = (1.0 / -((water_absortion * WATER_ABSORPTION) + 1.33)) + 1.0;
-    } else {
-        water_absortion = 0.0;
-    }
-
-    return mix(texture2D(gaux1, pos.xy).rgb, color, water_absortion);
+float dh_view_depth(float depth) {
+    return 2.0 * dhNearPlane * dhFarPlane / (dhFarPlane + dhNearPlane - (2.0 * depth - 1.0) * (dhFarPlane - dhNearPlane));
 }
 
 vec3 get_normals(vec3 bump, vec3 fragpos) {
-    float NdotE = abs(dot(water_normal, normalize(fragpos)));
-
-    bump *= vec3(NdotE) + vec3(0.05, 0.1, 1.0 - NdotE);
+    // Faces the viewer when the eye is above the surface (see
+    // common/water_blocks_fragment.glsl for why).
+    float side = (isEyeInWater == 0 && dot(water_normal, fragpos) > 0.0) ? -1.0 : 1.0;
+    vec3 n = water_normal * side;
+    vec3 b = binormal * side;
+    float n_dot_e = abs(dot(n, normalize(fragpos)));
+    bump.xy *= 0.35 + 0.65 * n_dot_e;
 
     mat3 tbn_matrix = mat3(
-        tangent.x, binormal.x, water_normal.x,
-        tangent.y, binormal.y, water_normal.y,
-        tangent.z, binormal.z, water_normal.z
+        tangent.x, b.x, n.x,
+        tangent.y, b.y, n.y,
+        tangent.z, b.z, n.z
     );
 
     return normalize(bump * tbn_matrix);
+}
+
+// The water body: the bed seen through the surface, dimmed per channel along
+// the light's path, over the three-stop palette. vertical_gap returns the
+// depth of the water straight down (large when unknown).
+vec3 dh_water_body(vec3 fragpos, vec3 wave, vec2 swell, vec3 real_light, out float vertical_gap) {
+    vec2 screen_uv = gl_FragCoord.xy * vec2(pixel_size_x, pixel_size_y);
+    float surface_depth = dh_view_depth(gl_FragCoord.z);
+
+    vertical_gap = 100.0;
+    float path = 0.0;
+    if (isEyeInWater == 0) {
+        vec3 ray = normalize(fragpos);
+        float gap = max(dh_view_depth(texture2D(dhDepthTex1, screen_uv).r) - surface_depth, 0.0);
+        path = gap / max(-ray.z, 0.05);
+        vertical_gap = path * max(-dot(ray, up_vec), 0.0);
+    }
+
+    vec2 bed_uv = screen_uv;
+    #if REFRACTION == 1
+        bed_uv += wave.xy * (0.075 / (1.0 + length(fragpos) * 0.05));
+        if (dh_view_depth(texture2D(dhDepthTex1, bed_uv).r) < surface_depth) {
+            bed_uv = screen_uv;
+        }
+    #endif
+    vec3 bed = texture2D(gaux1, bed_uv).rgb;
+
+    float depth_mix = clamp(vertical_gap / 7.0, 0.0, 1.0);
+    vec3 shallow = mix(vec3(0.06, 0.19, 0.28), vec3(0.07, 0.24, 0.30), clamp(swell.x + 0.5, 0.0, 1.0));
+    vec3 palette = mix(
+        mix(shallow, vec3(0.07, 0.10, 0.26), smoothstep(0.0, 0.5, depth_mix)),
+        vec3(0.05, 0.04, 0.18),
+        smoothstep(0.35, 1.0, depth_mix));
+    vec3 time_tint = day_blend(
+        vec3(0.12, 0.08, 0.18),
+        vec3(0.04, 0.15, 0.25),
+        vec3(0.02, 0.06, 0.14));
+    vec3 body = (palette + time_tint * 0.3) * real_light;
+
+    vec3 transmittance = vec3(1.0);
+    if (isEyeInWater == 0) {
+        vec3 extinction = vec3(0.19, 0.12, 0.065) * (WATER_ABSORPTION / 0.035);
+        transmittance = exp(-extinction * path) * 0.82;
+    }
+
+    return bed * transmittance + body * (1.0 - transmittance);
 }
 
 vec4 reflection_calc_dh(vec3 fragpos, vec3 normal, vec3 reflected, vec3 infinite_color, float dither) {
@@ -148,7 +151,7 @@ vec3 water_shader_dh(
     vec4 reflection = vec4(0.0);
     float infinite = 1.0;
 
-    #if REFLECTION_SLIDER > 0
+    #ifdef SSR_REFLECTIONS
         reflection =
             reflection_calc_dh(fragpos, normal, reflected, sky_reflect, dither);
     #endif
@@ -159,9 +162,6 @@ vec3 water_shader_dh(
         reflection.a
     );
 
-    #ifdef VANILLA_WATER
-        fresnel *= 0.8;
-    #endif
 
     #if SUN_REFLECTION > 0
         #ifndef NETHER
