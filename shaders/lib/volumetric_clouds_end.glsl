@@ -8,8 +8,8 @@ vec3 get_end_cloud(vec3 view_vector, vec3 block_color, float bright, float dithe
 
     #if defined DISTANT_HORIZONS && defined DEFERRED_SHADER
         float d_dh = textureLod(dhDepthTex0, gl_FragCoord.xy / vec2(viewWidth, viewHeight), 0.0).r;
-        float linear_d_dh = ld_dh(d_dh);
-        if (linear_d_dh < 0.9999) {
+        
+        if (!dh_is_sky(d_dh)) {
             return block_color;
         }
     #endif

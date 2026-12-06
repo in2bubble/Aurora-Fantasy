@@ -66,6 +66,14 @@ void main() {
             glassTint /= max(strongestChannel, 0.001);
             block_color.rgb = mix(vec3(1.0), sqrt(glassTint), 0.92);
             block_color.a = 0.42;
+        } else if (is_water < 0.98) {
+            // Only stained glass (and water caustics) may carry a fractional
+            // alpha into shadowcolor0, because the lighting treats a
+            // fractional alpha plus chroma as coloured light. Cutout casters
+            // (cactus, leaves, grass...) get fractional alpha from texture
+            // mip-mapping at their edges and showed up as a green stained-glass
+            // rim on their shadows, so every other caster is written opaque.
+            block_color.a = 1.0;
         }
     #endif
 

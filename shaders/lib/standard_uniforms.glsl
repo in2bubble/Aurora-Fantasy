@@ -1,4 +1,4 @@
-/* Aurora Fantasy 5.6 - standard_uniforms.glsl
+/* Aurora Fantasy 5.6.1 - standard_uniforms.glsl
    Global standard Iris uniforms.
 */
 

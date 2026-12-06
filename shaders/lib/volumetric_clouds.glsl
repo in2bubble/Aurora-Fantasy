@@ -14,33 +14,19 @@ Fast volumetric clouds - MakeUp & Aurora Fantasy implementation
 // the sky transmittance in .a, so the caller composites with sky * a + rgb.
 // block_color is only the underlying-sky reference used to tint the clouds.
 vec4 get_cloud_layers(vec3 view_vector, vec3 block_color, float bright, float dither, vec3 base_pos, int samples, float umbral, vec3 cloud_color_orig, vec3 dark_cloud_color_orig, float dynamicValue) {
-    // The cloud pass accumulates frames (temporal), so each frame can march
-    // with fewer samples; the thin high layer needs the fewest.
-    // Extreme marches the full sample count every frame.
-    #if defined CLOUD_PASS && PROFILE_QUALITY == 1
-        const float cloud_budget_scale = 0.75;
-        const float cirrus_budget_scale = 0.5;
-    #else
-        const float cloud_budget_scale = 1.0;
-        const float cirrus_budget_scale = 1.0;
-    #endif
+    // Every profile marches the full sample count: thinned marches left visible
+    // sky/cloud grain in Balanced (measured, Round 6).
+    const float cloud_budget_scale = 1.0;
+    const float cirrus_budget_scale = 1.0;
     vec3 cloud_acc = vec3(0.0);
     float cloud_transmittance = 1.0;
 
-    // More raymarch samples must improve shape fidelity, not increase apparent
-    // density. Balanced gently reconstructs missed medium volumes; Extreme uses
-    // the accurately sampled optical depth with a calmer artistic opacity.
-    #if PROFILE_QUALITY == 1
-        const float mainCloudOpticalPower = 0.82;
-        const float mainCloudProfileOpacity = 1.00;
-        const float cirrusOpticalPower = 0.82;
-        const float cirrusProfileOpacity = 1.00;
-    #else
-        const float mainCloudOpticalPower = 1.04;
-        const float mainCloudProfileOpacity = 0.86;
-        const float cirrusOpticalPower = 1.08;
-        const float cirrusProfileOpacity = 0.82;
-    #endif
+    // Optical depth is sampled accurately and shaped with a calm artistic opacity.
+    // (The old Balanced values 0.82/1.00 amplified march noise.)
+    const float mainCloudOpticalPower = 1.04;
+    const float mainCloudProfileOpacity = 0.86;
+    const float cirrusOpticalPower = 1.08;
+    const float cirrusProfileOpacity = 0.82;
 
     float plane_distance;
     float cloud_value;
@@ -78,8 +64,8 @@ vec4 get_cloud_layers(vec3 view_vector, vec3 block_color, float bright, float di
 
     #if defined DISTANT_HORIZONS && defined DEFERRED_SHADER && !defined CLOUD_PASS
         float d_dh = texture2D(dhDepthTex0, vec2(gl_FragCoord.x / viewWidth, gl_FragCoord.y / viewHeight)).r;
-        float linear_d_dh = ld_dh(d_dh);
-        if (linear_d_dh < 0.9999) {
+        
+        if (!dh_is_sky(d_dh)) {
             return vec4(vec3(0.0), 1.0);
         }
     #endif
@@ -105,12 +91,7 @@ vec4 get_cloud_layers(vec3 view_vector, vec3 block_color, float bright, float di
         // shows as pixel noise otherwise, and few screen pixels are affected.
         // Callers on a reduced budget (water reflections) keep the base count.
         float elevation_lod_max = (samples >= CLOUD_STEPS_AVG) ? 1.5 : 1.0;
-        // Extreme keeps the full count overhead instead of thinning it.
-        #if PROFILE_QUALITY == 1
-            float elevation_lod = mix(elevation_lod_max, 0.6, smoothstep(0.05, 0.7, view_vector.y));
-        #else
-            float elevation_lod = mix(elevation_lod_max, 1.0, smoothstep(0.05, 0.7, view_vector.y));
-        #endif
+        float elevation_lod = mix(elevation_lod_max, 1.0, smoothstep(0.05, 0.7, view_vector.y));
             int total_cloud_samples = max(int(float(samples) * elevation_lod * cloud_budget_scale + 0.5), 4);
         increment = (intersection_pos_sup - intersection_pos)
             / float(total_cloud_samples);
@@ -457,13 +438,8 @@ vec3 get_cloud_flat(vec3 view_vector, vec3 block_color, vec3 base_pos, float umb
         return block_color;
     }
 
-    #if PROFILE_QUALITY == 1
-        const float flatCloudOpticalPower = 0.82;
-        const float flatCloudProfileOpacity = 1.00;
-    #else
-        const float flatCloudOpticalPower = 1.04;
-        const float flatCloudProfileOpacity = 0.86;
-    #endif
+    const float flatCloudOpticalPower = 1.04;
+    const float flatCloudProfileOpacity = 0.86;
 
     float plane_distance = (CLOUD_PLANE_CENTER - base_pos.y) / view_vector.y;
     vec3 center_pos = view_vector * plane_distance + base_pos;

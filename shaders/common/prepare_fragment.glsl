@@ -1,4 +1,4 @@
-// Aurora Fantasy 5.6 - Prepare_fragment.glsl
+// Aurora Fantasy 5.6.1 - Prepare_fragment.glsl
 // Sky colors.
 
 #include "/lib/config.glsl"

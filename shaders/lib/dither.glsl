@@ -105,7 +105,8 @@ float dither_makeup(vec2 xy) {
 
     float shifted_dither13(vec2 frag)
     {
-        return fract(dither_shift + dot(frag, vec2(0.3076923076923077, 0.5384615384615384)));
+        // Interleaved gradient noise (see shifted_semiblue).
+        return fract(dither_shift + 52.9829189 * fract(dot(vec2(0.06711056, 0.00583715), frag)));
     }
 
     float shifted_eclectic_dither13(vec2 frag)
@@ -151,7 +152,9 @@ float dither_makeup(vec2 xy) {
         float flip = mod(tile.x + tile.y, 2.0);
         xy = mix(xy, xy.yx, flip);
 
-        return fract(dither_shift + dot(vec2(0.75487766624669276, 0.569840290998), xy) + hash12(tile));
+        // Interleaved gradient noise: blue-like spectrum, far less grainy than
+        // a per-tile random hash, and TAA converges on it quickly.
+        return fract(fract(float(frameCounter % 64) * 0.61803398875) + 52.9829189 * fract(dot(vec2(0.06711056, 0.00583715), xy)));
     }
 
     float shifted_dither_makeup(vec2 xy) {

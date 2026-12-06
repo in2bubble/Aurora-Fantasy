@@ -61,13 +61,22 @@ vec3 get_shadow(vec3 the_shadow_pos, float dither) {
 }
 
 #if defined COLORED_SHADOW
+    // Point-sampled shadow colour. Bilinear filtering blended the edge texels
+    // of every cutout caster (cactus, leaves, grass...) with empty texels, which
+    // gave them a fractional alpha plus a green chroma and made them read as
+    // stained glass (green rim on their shadows).
+    vec4 shadow_color_fetch(vec2 uv) {
+        ivec2 size = textureSize(shadowcolor0, 0);
+        return texelFetch(shadowcolor0, clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1), 0);
+    }
+
     vec3 get_colored_shadow(vec3 the_shadow_pos, float dither) {
         #if SHADOW_TYPE == 0
             float shadow_detector = shadow_sample(shadowtex0, the_shadow_pos);
             float shadow_black = shadow_sample(shadowtex1, the_shadow_pos);
 
             vec3 final_color = vec3(1.0);
-            vec4 colored_tex = texture2D(shadowcolor0, the_shadow_pos.xy);
+            vec4 colored_tex = shadow_color_fetch(the_shadow_pos.xy);
             float colored_chroma = max(max(colored_tex.r, colored_tex.g), colored_tex.b)
                 - min(min(colored_tex.r, colored_tex.g), colored_tex.b);
 
@@ -140,10 +149,7 @@ vec3 get_shadow(vec3 the_shadow_pos, float dither) {
                     continue;
                 }
                 float black = shadow_sample(shadowtex1, sample_pos);
-                vec4 color_sample = texture2D(
-                    shadowcolor0,
-                    the_shadow_pos.xy + offset
-                );
+                vec4 color_sample = shadow_color_fetch(the_shadow_pos.xy + offset);
 
                 vec3 processed = vec3(1.0);
                 float sample_chroma = max(max(color_sample.r, color_sample.g), color_sample.b)

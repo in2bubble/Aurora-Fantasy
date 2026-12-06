@@ -151,6 +151,17 @@ varying vec3 direct_light_strength;
     uniform mat4 gbufferPreviousProjection;
 #endif
 
+#if defined AO_HALF_RES && defined AO_PASS
+    // Temporal accumulation of the half-resolution AO (history = last frame's colortex15).
+    uniform sampler2D colortex15;
+    uniform mat4 gbufferPreviousModelView;
+    uniform mat4 gbufferPreviousProjection;
+    uniform vec3 previousCameraPosition;
+    #if !(V_CLOUDS > 0 && !defined UNKNOWN_DIM)
+        uniform vec3 cameraPosition;
+    #endif
+#endif
+
 #if defined AO_HALF_RES && !defined AO_PASS
     // Half-resolution AO (world0/deferred1): r is the occlusion, g the linear
     // depth it was computed at (negative where it was not computed).
@@ -198,6 +209,27 @@ void main() {
                 float dither = semiblue(gl_FragCoord.xy);
             #endif
             ao_out = vec2(dbao(dither), linear_d);
+
+            // The AO kernel is dithered per frame; averaging reprojected
+            // history removes that grain. Rejected on depth mismatch.
+            vec4 ndc = vec4(texcoord, textureLod(depthtex0, texcoord * RENDER_SCALE, 0.0).r, 1.0) * 2.0 - 1.0;
+            vec4 view_pos = gbufferProjectionInverse * ndc;
+            view_pos /= view_pos.w;
+            vec3 world_pos = (gbufferModelViewInverse * view_pos).xyz + (cameraPosition - previousCameraPosition);
+            vec4 prev_view = gbufferPreviousModelView * vec4(world_pos, 1.0);
+            vec4 prev_clip = gbufferPreviousProjection * prev_view;
+            if (prev_clip.w > 0.0001) {
+                vec2 prev_uv = prev_clip.xy / prev_clip.w * 0.5 + 0.5;
+                if (all(greaterThan(prev_uv, vec2(0.0))) && all(lessThan(prev_uv, vec2(1.0)))) {
+                    vec2 buffer_size = max(floor(viewSize * 0.5), vec2(1.0));
+                    vec2 history = texelFetch(colortex15, ivec2(clamp(floor(prev_uv * buffer_size), vec2(0.0), buffer_size - 1.0)), 0).rg;
+                    float expected_d = ld(prev_clip.z / prev_clip.w * 0.5 + 0.5);
+                    if (history.g >= 0.0 && abs(history.g - expected_d) < expected_d * 0.02 + 0.00005) {
+                        float h = clamp(history.r, ao_out.x - 0.3, ao_out.x + 0.3);
+                        ao_out.x = mix(h, ao_out.x, 0.15);
+                    }
+                }
+            }
         }
     #endif
     /* RENDERTARGETS: 15 */
@@ -208,7 +240,7 @@ bool cloud_sky_at(vec2 uv) {
     float sample_depth = textureLod(depthtex0, uv * RENDER_SCALE, 0.0).r;
     bool sky = ld(sample_depth) > 0.9999;
     #if defined DISTANT_RENDER_MOD && defined DISTANT_HORIZONS
-        sky = sky && ld_dh(textureLod(dhDepthTex0, uv * RENDER_SCALE, 0.0).r) > 0.9999;
+        sky = sky && dh_is_sky(textureLod(dhDepthTex0, uv * RENDER_SCALE, 0.0).r);
     #endif
     return sky;
 }
@@ -287,7 +319,7 @@ void main() {
                         // time-of-day change cannot leave a long trail.
                         vec4 history_range = vec4(vec3(0.25) + cloud_out.rgb * 0.5, 0.35);
                         history = clamp(history, cloud_out - history_range, cloud_out + history_range);
-                        cloud_out = mix(history, cloud_out, 0.22);
+                        cloud_out = mix(history, cloud_out, 0.12);
                     }
                 }
             }
@@ -306,8 +338,8 @@ void main() {
 
     #if defined DISTANT_RENDER_MOD && defined DISTANT_HORIZONS
         float dh_d = textureLod(dhDepthTex0, texcoord * RENDER_SCALE, 0).r;
-        float linear_dh_d = ld_dh(dh_d);
-        bool is_sky = linear_d > 0.9999 && linear_dh_d > 0.9999;
+
+        bool is_sky = linear_d > 0.9999 && dh_is_sky(dh_d);
     #else
         bool is_sky = linear_d > 0.9999;
     #endif

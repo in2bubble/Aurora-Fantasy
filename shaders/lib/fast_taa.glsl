@@ -40,7 +40,7 @@ in2bubble - Based on MakeUp by KDXavier - GNU Lesser General Public License v3.0
         }
         previous = center + delta;
         
-        float blend = 0.65 + edge * 0.25;
+        float blend = 0.82 + edge * 0.10;
         // Small independently animated emitters have no geometry motion
         // vectors. Prefer their current sample so camera motion cannot make
         // every light wait for temporal history before becoming visible.
@@ -91,7 +91,7 @@ in2bubble - Based on MakeUp by KDXavier - GNU Lesser General Public License v3.0
             }
             previous = center + (color_vector * factor);
 
-            float blend = 0.65 + (edge * 0.25);
+            float blend = 0.82 + (edge * 0.10);
             blend = mix(
                 blend, 0.34, clamp(reactiveMask, 0.0, 1.0));
             return mix(current_color, previous, blend);
@@ -142,7 +142,7 @@ vec4 fast_taa_depth(
         }
         previous = vec4(center + (color_vector * factor), previous.a);
 
-        float blend = 0.65 + (edge * 0.25);
+        float blend = 0.82 + (edge * 0.10);
         blend = mix(
             blend, 0.34, clamp(reactiveMask, 0.0, 1.0));
         return mix(current_color, previous, blend);

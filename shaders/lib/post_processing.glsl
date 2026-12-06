@@ -3,7 +3,7 @@
  / /___/ /  / / / _/
 /____/___/ /_/ /___/
 
-Aurora Fantasy 5.6 - post_processing.glsl #include "/lib/post_processing.glsl"
+Aurora Fantasy 5.6.1 - post_processing.glsl #include "/lib/post_processing.glsl"
 Utilities, effects and fake effects. - Utilidades, efeitos e efeitos falsos. */
 
 
@@ -54,7 +54,6 @@ Utilities, effects and fake effects. - Utilidades, efeitos e efeitos falsos. */
     vec3 sharpen(sampler2D image, vec3 color, vec2 coords) {
         float force = SHARP_FORCE;
         float sample_radius_px = 1.0;
-        float threshold = 0.0;
 
         vec2 offset_x = vec2(sample_radius_px * pixel_size_x, 0.0);
         vec2 offset_y = vec2(0.0, sample_radius_px * pixel_size_y);
@@ -85,7 +84,9 @@ Utilities, effects and fake effects. - Utilidades, efeitos e efeitos falsos. */
         // Adaptative contrast
         float haloFade = clamp(1.0 - contrast, 0.0, 1.0);
         float brightnessFactor = clamp(1.0 - brightness, 0.0, 1.0);
-        float thresholdMix = smoothstep(0.0, threshold, contrast);
+        // Noise-aware: flat or grainy areas (low local contrast) are not sharpened,
+        // only real edges are. (The old smoothstep(0.0, 0.0, x) was undefined.)
+        float thresholdMix = smoothstep(0.03, 0.10, contrast);
 
         float finalMix = brightnessFactor * haloFade * thresholdMix;
 

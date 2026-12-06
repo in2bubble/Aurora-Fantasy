@@ -180,8 +180,8 @@ void main() {
 
     #if defined DISTANT_RENDER_MOD && defined DISTANT_HORIZONS
         float dh_d = textureLod(dhDepthTex0, texcoord, 0).r;
-        float linear_dh_d = ld_dh(dh_d);
-        bool is_sky = linear_d > 0.9999 && linear_dh_d > 0.9999;
+
+        bool is_sky = linear_d > 0.9999 && dh_is_sky(dh_d);
 
         // Land drawn by Distant Horizons is softened with distance, as air
         // takes the fine detail out of far things: a small blur whose radius
@@ -483,6 +483,11 @@ void main() {
                     }
                 }
             #endif
+
+            // Night: a reflected dark hit must not make the puddle darker than
+            // the wet ground it sits on (zero effect by day).
+            reflectionColor.rgb = max(reflectionColor.rgb,
+                block_color.rgb * (0.9 * day_blend_float(0.0, 0.0, 1.0)));
 
             vec3 toCamera = normalize(-viewPos);
             float waterFresnel = 0.04 + 0.96 * pow(

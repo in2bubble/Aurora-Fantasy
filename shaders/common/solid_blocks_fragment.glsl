@@ -530,6 +530,13 @@ void main() {
             horizonEnvironment /= vec3(1.0) + horizonEnvironment;
             zenithEnvironment *= vec3(0.96, 0.99, 1.03);
             horizonEnvironment *= vec3(0.98, 0.99, 1.01);
+            // Night rain: the vanilla/Aurora sky terms fall to ~0, so the
+            // reflected environment (and the puddle it replaces) went black.
+            // Floor it at a dim blue-grey ambient sky; zero by day.
+            float puddleNight = day_blend_float(0.0, 0.0, 1.0);
+            vec3 nightEnvironment = vec3(0.040, 0.055, 0.095) * puddleNight;
+            zenithEnvironment = max(zenithEnvironment, nightEnvironment);
+            horizonEnvironment = max(horizonEnvironment, nightEnvironment * 0.85);
 
             // All rain-exposed terrain receives a thin, rough moving water film.
             // It preserves the texture and stays much rougher than a deep pool.
@@ -570,6 +577,7 @@ void main() {
 
                 // Clear shallow water still reveals the original block texture;
                 // deeper centres absorb more light without turning flat grey.
+                vec3 puddleBaseColor = block_color.rgb;
                 vec3 absorbedGround = block_color.rgb * vec3(0.68, 0.73, 0.79);
                 float absorption = puddleOpacity * mix(0.20, 0.54, puddleDepth);
                 block_color.rgb = mix(block_color.rgb, absorbedGround, absorption);
@@ -586,6 +594,9 @@ void main() {
                     * mix(0.32, 0.72, waterFresnel)
                     * mix(0.72, 1.0, puddleDepth);
                 block_color.rgb = mix(block_color.rgb, environment, environmentBlend);
+                // Never let a night puddle fall below the wet ground around it.
+                block_color.rgb = mix(block_color.rgb,
+                    max(block_color.rgb, puddleBaseColor * 0.88), puddleNight);
 
                 // Raindrop rings modulate the reflected environment itself.
                 // This reads as moving water rather than a bright fake decal.

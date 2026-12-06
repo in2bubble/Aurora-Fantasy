@@ -83,7 +83,7 @@ in2bubble - Based on MakeUp by KDXavier - GNU Lesser General Public License v3.0
 // Per-profile tuning. These used to be hidden options that each profile set;
 // they are plain constants now, chosen by PROFILE_QUALITY (1 Balanced, 2 Extreme).
 #if PROFILE_QUALITY == 1
-  #define AOSTEPS 3.0                // Ambient occlusion samples
+  #define AOSTEPS 4.0                // Ambient occlusion samples
   #define BLOOM_SAMPLES 4.0          // Bloom sample pairs
   #define MOTION_BLUR_SAMPLES 4.0
   #define FANTASY_LIFE_QUALITY 3     // Detail of the enchanted life system (1-4)
@@ -158,8 +158,8 @@ in2bubble - Based on MakeUp by KDXavier - GNU Lesser General Public License v3.0
 #define EMMISIVE_MATERIAL // Let mapped luminous materials emit light.
 
 #define SHADOW_TYPE 1 // [0 1] Sets the shadow type
-#define SHADOW_BLUR 2.5 // [0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0 1.1 1.2 1.3 1.4 1.5 1.6 1.7 1.8 1.9 2.0 2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 3.0 3.1 3.2 3.3 3.4 3.5 3.6 3.7 3.8 3.9 4.0 4.5 5.0]  Shadow blur intensity
-#define SHADOW_SAMPLES 8 // [4 8 12 16] Rotated disk samples for soft and colored shadows.
+#define SHADOW_BLUR 1.6 // [0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0 1.1 1.2 1.3 1.4 1.5 1.6 1.7 1.8 1.9 2.0 2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 3.0 3.1 3.2 3.3 3.4 3.5 3.6 3.7 3.8 3.9 4.0 4.5 5.0]  Shadow blur intensity
+#define SHADOW_SAMPLES 12 // [4 8 12 16] Rotated disk samples for soft and colored shadows.
 #define COLORED_SHADOW // Attempts to tint the shadow of translucent objects.
 #define WATER_ABSORPTION 0.035 // [0.00 0.01 0.02 0.03 0.035 0.04 0.05 0.06 0.07 0.08 0.09 0.10 0.11 0.12 0.13 0.14 0.15 0.16 0.17 0.18 0.19 0.20 0.21 0.22 0.23 0.24 0.25 0.26 0.27 0.28 0.29 0.30 0.31 0.32 0.33 0.34 0.35 0.36 0.37 0.38 0.39 0.40 0.41 0.42 0.43 0.44 0.45 0.46 0.47 0.48 0.49 0.50] Sets how much light the water absorbs. Low levels make the water more transparent. High levels make it more opaque.
 #define WATER_FOG 3.0 // [0.0 0.5 1.0 1.5 2.0 2.5 3.0 3.5 4.0 4.5 5.0 5.5 6.0 6.5 7.0 7.5 8.0 8.5 9.0 9.5 10.0 10.5 11.0 11.5 12.0 12.5 13.0 13.5 14.0 14.5 15.0 15.5 16.0 16.5 17.0 17.5 18.0 18.5 19.0 19.5 20.0 20.5 21.0 21.5 22.0 22.5 23.0 23.5 24.0 24.5 25.0 25.5 26.0 26.5 27.0 27.5 28.0 28.5 29.0 29.5 30.0 30.5 31.0 31.5 32.0 32.5 33.0 33.5 34.0 34.5 35.0 35.5 36.0 36.5 37.0 37.5 38.0 38.5 39.0 39.5 40.0]
@@ -228,7 +228,7 @@ in2bubble - Based on MakeUp by KDXavier - GNU Lesser General Public License v3.0
 // Performance & Quality
 #define WAVING_SPEED 1.0 // [0.5 0.75 1.0 1.25 1.5 2.0] Speed of waving foliage
 #define WIND_FORCE 1.0 // [0.0 0.5 0.75 1.0 1.2 1.25 1.5 2.0] Wind force strength
-#define SHARP_FORCE 0.95 // [0.0 0.5 0.75 0.8 0.95 1.0 1.2 1.5] Sharpening strength
+#define SHARP_FORCE 0.5 // [0.0 0.5 0.75 0.8 0.95 1.0 1.2 1.5] Sharpening strength
 
 // Camera & Tonemapping Defaults
 #define TONEMAPPING 1 // [0 1 2]
@@ -390,7 +390,7 @@ const float sunPathRotation = -40.0; // [-80.0 -75.0 -70.0 -65.0 -60.0 -55.0 -50
 // frame at 8 chunks). 6 chunks draws a bit over half of that geometry and
 // gives sharper shadows near the player from the same map.
 #define SHADOW_DISTANCE_SLIDER 4 // [1 2 3 4 5 6 7 8]
-#define SHADOW_QTY_SLIDER 2 // [1 2 3 4 5 6 7 8]
+#define SHADOW_QTY_SLIDER 3 // [1 2 3 4 5 6 7 8]
 
 #define SHADOW_CASTING // Enable or disable shadows. Configure quality in advanced options. (Very low - Very High perfomance cost)
 #define OMNI_MUL 0.35 // [0.1 0.15 0.2 0.25 0.3 0.35 0.4 0.42 0.45 0.5 0.55 0.6 0.65 0.7 0.75 0.8 0.85 0.9 0.95]
