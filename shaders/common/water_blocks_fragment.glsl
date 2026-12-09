@@ -209,7 +209,7 @@ void main() {
     }
 
     if(block_type > 2.9 && block_type < 3.1) {  // Water
-
+        real_light = omni_light +
             (direct_light_strength * visible_sky * direct_light_color) * (1.0 - rainStrength * 0.75) +
             candle_color;
 
